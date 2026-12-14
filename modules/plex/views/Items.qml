@@ -1,7 +1,9 @@
 import QtQuick
 import Components
+import "../components"
 
-// Reusable list view — handles all listType values via navParams.
+// Comcast On Demand scrollable title directory — handles all Plex browse listTypes,
+// updating the live PiP artwork and metallic steel-blue info banner on every move.
 FocusScope {
     id: itemListRoot
 
@@ -18,88 +20,50 @@ FocusScope {
     property string ratingKey: navParams.ratingKey || ""
     property string categoryKey: navParams.categoryKey || ""
     property string libraryName: navParams.libraryName || ""
-    // Folder browsing: the key of the folder being listed (empty at a section's
-    // top level) and the trail of folder names walked to reach it. The trail is
-    // appended to the library name in the header, so a deep folder says where it
-    // is — the leaf on its own is ambiguous, since the "Season 1" folders of two
-    // different shows would give identical headers.
     property string folderKey: navParams.folderKey || ""
     property string folderTrail: navParams.folderTrail || ""
+    property string sectionIcon: navParams.sectionIcon || "movies"
 
     property var items: []
     property bool isLoading: false
     property string errorMessage: ""
 
-    // A folder listing only earns the panel when it agrees with the rows it
-    // points into — see letterNavUsable, which sets this as the listing loads.
-    // library_all is always server-sorted, so it needs no such test.
+    // Letter quick-jump sidebar
     property bool folderLetterNav: false
-    property bool showLetterNav: listType === "library_all"
-                                 || (listType === "folders" && folderLetterNav)
+    readonly property bool showLetterNav: listType === "library_all"
+                                          || listType === "hd_items"
+                                          || listType === "kids_items"
+                                          || listType === "unwatched"
+                                          || (listType === "folders" && folderLetterNav)
     property bool letterNavActive: false
     property var letterIndex: []
 
-    // ----------------------------------------------------------------
-    // PLAY ALL / SHUFFLE rows — curated sets can be played as a queue.
-    // They are prepended as virtual rows rather than mixed into `items`, so
-    // `items` stays exactly what the backend sent and every index into it has to
-    // go through actionRows.length. `rows` is what the ListView actually shows.
-    // ----------------------------------------------------------------
-    property bool canQueue: listType === "playlist_items" || listType === "collection_items"
-    // Passed to the backend as-is: seasons were flattened when the list loaded,
-    // so a row is either a leaf or a show, and expand_queue fans the shows out
-    // into their episodes. The ordering (and any shuffle) happens after that
-    // expansion, in QueuePlay.qml — shuffling here would randomize shows, not
-    // episodes.
-    property var queueItems: canQueue
-        ? items.filter(function(i) { return i && i.ratingKey })
-        : []
-    // The write row rides on the same warrant as the play rows, so the three stay
-    // one block: a set worth playing as a queue is a set worth putting on a card.
-    property var actionRows: !queueRowsWarranted(queueItems) ? []
-        : [{ __action: "play_all", title: "» PLAY ALL" },
-           { __action: "shuffle",  title: "~ SHUFFLE"  }]
-          .concat(cardWriter.available
-                  ? [{ __action: "write_card", title: "@ WRITE NFC CARD" }] : [])
-    property var rows: actionRows.concat(items)
+    // Curated sets (collections / playlists) offer Play All / Shuffle / Write NFC Card header pills
+    readonly property bool canQueue: listType === "playlist_items" || listType === "collection_items"
+    readonly property var queueItems: canQueue
+        ? items.filter(function(i) { return i && i.ratingKey }) : []
+    readonly property bool showQueueActions: canQueue && (queueItems.length > 1 || (queueItems.length === 1 && queueItems[0].type === "show"))
+    property var headerActions: !showQueueActions ? []
+        : [{ action: "play_all", label: "Play All" },
+           { action: "shuffle",  label: "Shuffle" }]
+          .concat(cardWriter.available ? [{ action: "write_card", label: "Write NFC Card" }] : [])
 
-    // One show is already a queue — all of its episodes — so it earns the rows on
-    // its own, where a lone movie does not.
-    function queueRowsWarranted(candidates) {
-        if (candidates.length > 1) return true
-        return candidates.length === 1 && candidates[0].type === "show"
-    }
+    // Focus zone: "actions" (header action pills) | "list" (item list) | "letters" (A-Z sidebar)
+    property string focusZone: "list"
+    property int actionIndex: 0
 
-    // Number of leading action rows for a given backend result. Used by the
-    // restore clamps, which run while `items` is mid-assignment and so cannot
-    // read the actionRows binding.
-    function actionRowCountFor(loadedItems) {
-        if (!canQueue) return 0
-        var candidates = loadedItems.filter(function(i) { return i && i.ratingKey })
-        if (!queueRowsWarranted(candidates)) return 0
-        return cardWriter.available ? 3 : 2
-    }
+    readonly property var focusedItem: (focusZone === "list" && itemList.currentIndex >= 0 && itemList.currentIndex < items.length)
+                                       ? items[itemList.currentIndex] : null
 
-    // First character as a bucket label; everything non-alphabetic shares '#'.
     function bucket(text) {
         var ch = text.charAt(0).toUpperCase()
         return (ch >= 'A' && ch <= 'Z') ? ch : '#'
     }
 
-    // '#' sorts ahead of the letters, matching the panel's own ordering.
     function bucketRank(key) {
         return key === '#' ? 0 : key.charCodeAt(0)
     }
 
-    // Buckets by the server's sort title when one is set (Plex sorts the list by
-    // titleSort), otherwise falls back to article-stripping the display title —
-    // which is what Plex itself does for items without a custom sort title.
-    //
-    // Folder listings are the exception: there a row *is* the name on disk, so it
-    // buckets on the literal first character. Article-stripping is metadata logic,
-    // and it makes the panel disagree with what is on screen — a library filed
-    // into letter folders keeps "An Inconvenient Truth" in A/ on disk, but
-    // stripping the article would bucket it under I.
     function sortKey(item) {
         if (listType === "folders") return bucket((item && item.title) || "")
         var sortTitle = (item && item.titleSort) || ""
@@ -113,14 +77,6 @@ FocusScope {
         return bucket(t)
     }
 
-    // The panel is only useful when it agrees with the list it jumps into: the
-    // rows have to already be in bucket order, and there has to be more than one
-    // bucket to jump between. Plex returns a folder's subfolders ahead of its
-    // loose files, each group sorted on its own, so a folder holding both
-    // restarts the alphabet — A B C A B C — and a letter present in both groups
-    // could only ever reach the folder. Testing the whole listing catches that
-    // along with any other ordering surprise, and it also drops the panel for a
-    // single-bucket folder, where every row shares one letter anyway.
     function letterNavUsable(itemArr) {
         if (itemArr.length === 0) return false
         var distinct = 1
@@ -132,16 +88,6 @@ FocusScope {
             prev = key
         }
         return distinct > 1
-    }
-
-    // Highlights the letter matching the currently selected item.
-    function syncLetterToItem() {
-        if (letterIndex.length === 0) return
-        var curLetter = sortKey(items[itemList.currentIndex - actionRows.length])
-        for (var i = 0; i < letterIndex.length; i++) {
-            if (letterIndex[i].letter === curLetter) { letterList.currentIndex = i; break }
-        }
-        letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
     }
 
     function buildLetterIndex(itemArr) {
@@ -162,145 +108,100 @@ FocusScope {
         return result
     }
 
-    // ----------------------------------------------------------------
-    // Signal connections from backend
-    // ----------------------------------------------------------------
-
-    Connections {
-        target: plexBackend
-
-        function onItemsLoaded(loadedItems) {
-            var consuming = ["library_all", "hub_items", "collection_items",
-                             "playlist_items", "category_items", "continue_watching"]
-            if (consuming.indexOf(itemListRoot.listType) >= 0) {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedItems
-                if (itemListRoot.showLetterNav)
-                    itemListRoot.letterIndex = itemListRoot.buildLetterIndex(loadedItems)
-                if (loadedItems.length > 0) {
-                    // The saved index is a *row* index, so the clamp has to account
-                    // for the PLAY ALL / SHUFFLE rows this list may have prepended.
-                    var rowCount = loadedItems.length + itemListRoot.actionRowCountFor(loadedItems)
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, rowCount - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
+    function syncLetterToItem() {
+        if (letterIndex.length === 0 || items.length === 0) return
+        var curLetter = sortKey(items[Math.max(0, Math.min(itemList.currentIndex, items.length - 1))])
+        for (var i = 0; i < letterIndex.length; i++) {
+            if (letterIndex[i].letter === curLetter) {
+                letterList.currentIndex = i
+                letterList.positionViewAtIndex(i, ListView.Contain)
+                break
             }
-        }
-
-        function onContinueWatchingLoaded(loadedItems) {
-            if (itemListRoot.listType === "continue_watching") {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedItems
-                if (loadedItems.length > 0) {
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, loadedItems.length - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
-            }
-        }
-
-        function onHubsLoaded(loadedHubs) {
-            if (itemListRoot.listType === "hubs") {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedHubs
-                if (loadedHubs.length > 0) {
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, loadedHubs.length - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
-            }
-        }
-
-        function onCollectionsLoaded(loadedItems) {
-            if (itemListRoot.listType === "collections") {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedItems
-                if (itemListRoot.showLetterNav)
-                    itemListRoot.letterIndex = itemListRoot.buildLetterIndex(loadedItems)
-                if (loadedItems.length > 0) {
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, loadedItems.length - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
-            }
-        }
-
-        function onPlaylistsLoaded(loadedItems) {
-            if (itemListRoot.listType === "playlists") {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedItems
-                if (itemListRoot.showLetterNav)
-                    itemListRoot.letterIndex = itemListRoot.buildLetterIndex(loadedItems)
-                if (loadedItems.length > 0) {
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, loadedItems.length - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
-            }
-        }
-
-        function onFolderLoaded(loadedItems) {
-            if (itemListRoot.listType === "folders") {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedItems
-                itemListRoot.folderLetterNav = itemListRoot.letterNavUsable(loadedItems)
-                itemListRoot.letterIndex = itemListRoot.folderLetterNav
-                    ? itemListRoot.buildLetterIndex(loadedItems) : []
-                if (loadedItems.length > 0) {
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, loadedItems.length - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
-            }
-        }
-
-        function onCategoriesLoaded(loadedItems) {
-            if (itemListRoot.listType === "categories") {
-                itemListRoot.isLoading = false
-                itemListRoot.items = loadedItems
-                if (loadedItems.length > 0) {
-                    var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                    itemList.currentIndex = Math.min(restore, loadedItems.length - 1)
-                    itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-                }
-            }
-        }
-
-        function onErrorOccurred(msg) {
-            if (itemListRoot.listType !== "") {
-                itemListRoot.isLoading = false
-                itemListRoot.errorMessage = msg
-            }
-            console.log("[ItemList] Error: " + msg)
         }
     }
 
-    // ----------------------------------------------------------------
-    // Select item — navigate based on type
-    // ----------------------------------------------------------------
+    function finishLoad(loadedItems) {
+        isLoading = false
+        items = loadedItems || []
+        if (listType === "folders") {
+            folderLetterNav = letterNavUsable(items)
+            letterIndex = folderLetterNav ? buildLetterIndex(items) : []
+        } else if (showLetterNav) {
+            letterIndex = buildLetterIndex(items)
+        } else {
+            letterIndex = []
+        }
+        if (items.length > 0) {
+            var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
+            itemList.currentIndex = Math.max(0, Math.min(restore, items.length - 1))
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+        }
+    }
 
-    function selectItem() {
-        var item = rows[itemList.currentIndex]
-        if (!item) return
+    function rowTitle(item) {
+        if (!item) return ""
+        if (item.type === "folder") return (item.title || "") + "/"
+        if (item.type === "episode" && item.grandparentTitle) {
+            return item.grandparentTitle + " \u2014 " + (item.title || "")
+        }
+        var base = item.title || ""
+        if (item.editionTitle) base += " (" + item.editionTitle + ")"
+        if ((item.type === "genre_item" || item.type === "studio_item") && item.librarySectionTitle
+            && (listType === "all_genres" || listType === "all_studios")) {
+            return base + " (" + item.librarySectionTitle + ")"
+        }
+        return base
+    }
 
-        // Virtual rows — act on the whole set instead of drilling into one item.
-        if (item.__action === "write_card") {
+    function rowPrefix(item) {
+        if (!item) return ""
+        if (item.type === "episode") {
+            var s = (item.parentIndex != null) ? ("S" + item.parentIndex) : ""
+            var e = (item.index != null && item.index > 0) ? ("E" + item.index) : ""
+            return (s || e) ? (s + e) : ""
+        }
+        return ""
+    }
+
+    function rowRightText(item) {
+        if (!item) return ""
+        if (item.type === "collection" || item.type === "playlist") {
+            if (item.leafCount > 0) return item.leafCount + (item.leafCount === 1 ? " Title" : " Titles")
+            return ""
+        }
+        if (item.type === "show") {
+            if (item.leafCount > 0) return item.leafCount + " Eps"
+            return item.year ? String(item.year) : ""
+        }
+        if (item.durationDisplay && item.duration > 0) return item.durationDisplay
+        return item.year ? String(item.year) : ""
+    }
+
+    function rowProgress(item) {
+        if (!item || !item.viewOffset || !item.duration || item.duration <= 0) return 0.0
+        return Math.min(1.0, Math.max(0.0, item.viewOffset / item.duration))
+    }
+
+    function activateHeaderAction(act) {
+        if (!act) return
+        if (act.action === "write_card") {
             cardWriter.open()
             return
         }
-        if (item.__action) {
-            itemListRoot.navigateTo("QueuePlay.qml", {
-                queueItems: queueItems,
-                shuffle: item.__action === "shuffle",
-                title: listTitle,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
-            return
-        }
+        itemListRoot.navigateTo("QueuePlay.qml", {
+            queueItems: queueItems,
+            shuffle: act.action === "shuffle",
+            title: listTitle,
+            libraryName: libraryName
+        }, { currentIndex: itemList.currentIndex })
+    }
 
-        // A folder row opens the next level down. The server's own key is passed
-        // back untouched, so the section id only matters at the top level.
+    function selectItem() {
+        var item = items[itemList.currentIndex]
+        if (!item) return
+        var st = { currentIndex: itemList.currentIndex }
+
         if (item.type === "folder") {
             itemListRoot.navigateTo("Items.qml", {
                 listType: "folders",
@@ -308,394 +209,504 @@ FocusScope {
                 sectionId: sectionId,
                 folderKey: item.folderKey,
                 folderTrail: (folderTrail !== "" ? folderTrail + " / " : "") + item.title,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                libraryName: libraryName,
+                sectionIcon: "folder"
+            }, st)
             return
         }
 
-        // Intermediate lists that navigate deeper
         if (listType === "hubs") {
-            // Hub selected → load items for that hub
             itemListRoot.navigateTo("Items.qml", {
                 listType: "hub_items",
                 title: item.title,
                 hubKey: item.hubKey || item.key,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                libraryName: libraryName,
+                sectionIcon: sectionIcon
+            }, st)
             return
         }
 
-        if (listType === "collections") {
+        if (listType === "collections" || listType === "all_collections") {
             itemListRoot.navigateTo("Items.qml", {
                 listType: "collection_items",
                 title: item.title,
                 ratingKey: item.ratingKey,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                libraryName: item.librarySectionTitle || libraryName,
+                sectionIcon: "folder"
+            }, st)
             return
         }
 
-        if (listType === "playlists") {
+        if (listType === "playlists" || listType === "all_playlists") {
             itemListRoot.navigateTo("Items.qml", {
                 listType: "playlist_items",
                 title: item.title,
                 ratingKey: item.ratingKey,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                libraryName: libraryName,
+                sectionIcon: "folder"
+            }, st)
             return
         }
 
         if (listType === "categories") {
-            // Boolean filters (e.g. hdr) have no directory listing — apply directly
             var catKey = (item.filterType === "boolean") ? item.key + "=1" : item.key
             itemListRoot.navigateTo("Items.qml", {
                 listType: "category_items",
                 title: item.title,
                 sectionId: sectionId,
                 categoryKey: catKey,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                libraryName: libraryName,
+                sectionIcon: sectionIcon
+            }, st)
             return
         }
 
-        // For category_items the items are sub-filter values (e.g. genre names),
-        // not actual media. Navigate further if type is 'genre_item'.
+        if (item.type === "studio_item") {
+            itemListRoot.navigateTo("Items.qml", {
+                listType: "studio_items",
+                title: item.title,
+                sectionId: item._sectionId || sectionId,
+                categoryKey: item.ratingKey || item.key,
+                libraryName: item.librarySectionTitle || libraryName,
+                sectionIcon: "tv"
+            }, st)
+            return
+        }
+
         if (item.type === "genre_item") {
-            // item.ratingKey is actually the filter value key from the server
-            // Use it to load actual media items
             itemListRoot.navigateTo("Items.qml", {
                 listType: "category_items",
                 title: item.title,
                 sectionId: item._sectionId || sectionId,
-                categoryKey: item._filterKey + "=" + encodeURIComponent(item.ratingKey),
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                categoryKey: (item._filterKey || "genre") + "=" + encodeURIComponent(item.ratingKey),
+                libraryName: item.librarySectionTitle || libraryName,
+                sectionIcon: sectionIcon
+            }, st)
             return
         }
 
-        // TV Show → go to Show detail view
         if (item.type === "show") {
             itemListRoot.navigateTo("ItemShow.qml", {
                 item: item,
-                libraryName: libraryName
-            }, { currentIndex: itemList.currentIndex })
+                libraryName: libraryName || item.librarySectionTitle || "TV Shows"
+            }, st)
             return
         }
 
-        // Actual media item (movie, episode, other) → go to detail
         itemListRoot.navigateTo("Item.qml", {
             item: item,
-            libraryName: libraryName
-        }, { currentIndex: itemList.currentIndex })
+            libraryName: libraryName || item.librarySectionTitle || "On Demand"
+        }, st)
     }
 
-    // ----------------------------------------------------------------
-    // Data loading on appear
-    // ----------------------------------------------------------------
+    Connections {
+        target: plexBackend
+
+        function onItemsLoaded(loadedItems) {
+            var consuming = ["library_all", "hub_items", "collection_items", "playlist_items",
+                             "category_items", "continue_watching", "hd_items", "kids_items",
+                             "recently_added", "unwatched", "studio_items"]
+            if (consuming.indexOf(itemListRoot.listType) >= 0)
+                itemListRoot.finishLoad(loadedItems)
+        }
+
+        function onContinueWatchingLoaded(loadedItems) {
+            if (itemListRoot.listType === "continue_watching")
+                itemListRoot.finishLoad(loadedItems)
+        }
+
+        function onHubsLoaded(loadedHubs) {
+            if (itemListRoot.listType === "hubs")
+                itemListRoot.finishLoad(loadedHubs)
+        }
+
+        function onCollectionsLoaded(loadedItems) {
+            if (itemListRoot.listType === "collections" || itemListRoot.listType === "all_collections")
+                itemListRoot.finishLoad(loadedItems)
+        }
+
+        function onPlaylistsLoaded(loadedItems) {
+            if (itemListRoot.listType === "playlists" || itemListRoot.listType === "all_playlists")
+                itemListRoot.finishLoad(loadedItems)
+        }
+
+        function onFolderLoaded(loadedItems) {
+            if (itemListRoot.listType === "folders")
+                itemListRoot.finishLoad(loadedItems)
+        }
+
+        function onCategoriesLoaded(loadedItems) {
+            if (itemListRoot.listType === "categories" || itemListRoot.listType === "studios"
+                || itemListRoot.listType === "all_studios" || itemListRoot.listType === "all_genres")
+                itemListRoot.finishLoad(loadedItems)
+        }
+
+        function onErrorOccurred(msg) {
+            if (itemListRoot.listType !== "") {
+                itemListRoot.isLoading = false
+                itemListRoot.errorMessage = msg
+            }
+        }
+    }
 
     Component.onCompleted: {
         isLoading = true
         errorMessage = ""
-        if (listType === "library_all")
-            plexBackend.load_library_all(sectionId)
-        else if (listType === "hub_items")
-            plexBackend.load_items_for_hub(hubKey)
-        else if (listType === "hubs")
-            plexBackend.load_section_hubs(sectionId)
-        else if (listType === "collections")
-            plexBackend.load_collections(sectionId)
-        else if (listType === "collection_items")
-            plexBackend.load_collection_items(ratingKey)
-        else if (listType === "playlists")
-            plexBackend.load_playlists(sectionId)
-        else if (listType === "playlist_items")
-            plexBackend.load_playlist_items(ratingKey)
-        else if (listType === "categories")
-            plexBackend.load_categories(sectionId)
-        else if (listType === "category_items")
-            plexBackend.load_category_items(sectionId, categoryKey)
-        else if (listType === "folders")
-            plexBackend.load_folder(sectionId, folderKey)
-        else if (listType === "continue_watching")
-            plexBackend.load_continue_watching()
+        if (listType === "library_all") plexBackend.load_library_all(sectionId)
+        else if (listType === "unwatched") plexBackend.load_unwatched(sectionId)
+        else if (listType === "hub_items") plexBackend.load_items_for_hub(hubKey)
+        else if (listType === "hubs") plexBackend.load_section_hubs(sectionId)
+        else if (listType === "collections") plexBackend.load_collections(sectionId)
+        else if (listType === "all_collections") plexBackend.load_all_collections()
+        else if (listType === "collection_items") plexBackend.load_collection_items(ratingKey)
+        else if (listType === "playlists") plexBackend.load_playlists(sectionId)
+        else if (listType === "all_playlists") plexBackend.load_all_playlists()
+        else if (listType === "playlist_items") plexBackend.load_playlist_items(ratingKey)
+        else if (listType === "categories") plexBackend.load_categories(sectionId)
+        else if (listType === "category_items") plexBackend.load_category_items(sectionId, categoryKey)
+        else if (listType === "studios") plexBackend.load_studios(sectionId)
+        else if (listType === "all_studios") plexBackend.load_studios("")
+        else if (listType === "studio_items") plexBackend.load_studio_items(sectionId, categoryKey)
+        else if (listType === "all_genres") plexBackend.load_all_genres()
+        else if (listType === "folders") plexBackend.load_folder(sectionId, folderKey)
+        else if (listType === "continue_watching") plexBackend.load_continue_watching()
+        else if (listType === "hd_items") plexBackend.load_hd_items()
+        else if (listType === "kids_items") plexBackend.load_kids_items()
+        else if (listType === "recently_added") plexBackend.load_recently_added()
     }
 
     focus: true
+
     Keys.onPressed: function(event) {
+        if (cardWriter.visible) return
+
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-            goBack()
+            if (focusZone === "letters") {
+                focusZone = "list"
+                letterNavActive = false
+            } else {
+                goBack()
+            }
+            event.accepted = true
+            return
+        }
+
+        if (focusZone === "actions") {
+            if (event.key === Qt.Key_Left) {
+                actionIndex = (actionIndex - 1 + headerActions.length) % headerActions.length
+                event.accepted = true
+            } else if (event.key === Qt.Key_Right) {
+                actionIndex = (actionIndex + 1) % headerActions.length
+                event.accepted = true
+            } else if (event.key === Qt.Key_Down) {
+                if (items.length > 0) focusZone = "list"
+                event.accepted = true
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                activateHeaderAction(headerActions[actionIndex])
+                event.accepted = true
+            }
+            return
+        }
+
+        if (focusZone === "letters") {
+            if (event.key === Qt.Key_Up && letterIndex.length > 0) {
+                letterList.currentIndex = (letterList.currentIndex - 1 + letterIndex.length) % letterIndex.length
+                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
+                itemList.currentIndex = letterIndex[letterList.currentIndex].firstIndex
+                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Down && letterIndex.length > 0) {
+                letterList.currentIndex = (letterList.currentIndex + 1) % letterIndex.length
+                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
+                itemList.currentIndex = letterIndex[letterList.currentIndex].firstIndex
+                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                focusZone = "list"
+                letterNavActive = false
+                event.accepted = true
+            }
+            return
+        }
+
+        // Main list zone
+        if (event.key === Qt.Key_Up) {
+            if (items.length === 0) return
+            if (itemList.currentIndex > 0) {
+                itemList.currentIndex--
+                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+                syncLetterToItem()
+            } else if (headerActions.length > 0) {
+                focusZone = "actions"
+            } else {
+                itemList.currentIndex = items.length - 1
+                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+                syncLetterToItem()
+            }
+            event.accepted = true
+        } else if (event.key === Qt.Key_Down) {
+            if (items.length === 0) return
+            if (itemList.currentIndex < items.length - 1) {
+                itemList.currentIndex++
+            } else if (headerActions.length > 0) {
+                focusZone = "actions"
+                event.accepted = true
+                return
+            } else {
+                itemList.currentIndex = 0
+            }
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageDown && items.length > 0) {
+            itemList.currentIndex = Math.min(items.length - 1, itemList.currentIndex + 6)
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageUp && items.length > 0) {
+            itemList.currentIndex = Math.max(0, itemList.currentIndex - 6)
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Right && showLetterNav && letterIndex.length > 0) {
+            syncLetterToItem()
+            focusZone = "letters"
+            letterNavActive = true
+            event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            selectItem()
             event.accepted = true
         }
     }
 
-    // ---
-    // UI
-    // ---
-
-    // Header
-    AppBar {
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-        subtitle: folderTrail !== "" ? libraryName + " / " + folderTrail : libraryName
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125 //60
-        anchors.leftMargin: root.sw * 0.125 //80
-    }
-
-    // Loading / empty / error states
-    Text {
-        visible: isLoading
-        text: "LOADING..."
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage !== ""
-        text: errorMessage
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignHCenter
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage === "" && items.length === 0
-        text: "NO ITEMS FOUND"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-
-    // Body
-    ListView {
-        id: itemList
-        model: rows
-        opacity: letterNavActive ? 0.3 : 1
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25 //120
-        anchors.leftMargin: root.sw * 0.115625 //74
-        width: showLetterNav ? root.sw * 0.671875 : root.sw * 0.76875 //430 or 492
-        height: root.sh * 0.525 //252
-        clip: true
-        focus: true
-
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) {
-                currentIndex--
-                itemListRoot.syncLetterToItem()
-            }
-            else {
-                currentIndex = count - 1
-                itemList.positionViewAtIndex(currentIndex, ListView.Contain)
-                letterList.currentIndex = letterIndex.length - 1
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
-            }
+    ComcastShell {
+        id: shell
+        anchors.fill: parent
+        sectionTitle: folderTrail !== "" ? folderTrail : (listTitle !== "" ? listTitle : libraryName)
+        sectionIcon: itemListRoot.sectionIcon
+        infoTitle: {
+            if (focusZone === "actions" && headerActions[actionIndex])
+                return headerActions[actionIndex].label + " \u2022 " + listTitle
+            if (focusedItem) return rowTitle(focusedItem)
+            if (errorMessage !== "") return "Unable to Load"
+            if (isLoading) return "Loading..."
+            return listTitle || libraryName
         }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) {
-                currentIndex++
-                itemListRoot.syncLetterToItem()
+        infoSubtitle: focusedItem && typeof moduleRoot !== "undefined" && moduleRoot
+                      ? moduleRoot.formatMetadataLine(focusedItem) : ""
+        infoDescription: {
+            if (focusZone === "actions")
+                return "Play or shuffle all " + queueItems.length + " titles in this set."
+            if (focusedItem) {
+                if (focusedItem.summary) return focusedItem.summary
+                if (focusedItem.type === "folder") return "Open folder in " + libraryName + "."
+                if (focusedItem.type === "genre_item") return "Browse titles in the " + focusedItem.title + " genre."
+                if (focusedItem.type === "studio_item") return "Browse titles from " + focusedItem.title + "."
+                if (focusedItem.type === "collection") return "View all titles inside this Plex collection."
+                if (focusedItem.type === "playlist") return "View and play items in this Plex playlist."
+                return libraryName || "Select to view program details and watch."
             }
-            else {
-                currentIndex = 0
-                itemList.positionViewAtIndex(currentIndex, ListView.Contain)
-                letterList.currentIndex = 0
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
-            }
+            if (errorMessage !== "") return errorMessage
+            if (isLoading) return "Fetching titles from your Plex Media Server..."
+            return "No matching titles were found."
         }
-        Keys.onReturnPressed: itemListRoot.selectItem()
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                itemListRoot.goBack()
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right && showLetterNav && letterIndex.length > 0) {
-                itemListRoot.syncLetterToItem()
-                letterNavActive = true
-                letterList.forceActiveFocus()
-                event.accepted = true
-            }
-        }
+        pipImageUrl: focusedItem ? (focusedItem.artUrl || focusedItem.thumbUrl || "") : ""
+        footerHint: (root.hints.select || "[ENTER]") + " Select   "
+                    + (root.hints.navigate || "[ARROWS]") + " Move   "
+                    + (showLetterNav && letterIndex.length > 0 ? ((root.hints.browse || "[\u25C4\u25BA]") + " A\u2013Z   ") : "")
+                    + (root.hints.back || "[ESC]") + " Back"
+        footerRightText: items.length > 0
+                         ? ("Item " + (itemList.currentIndex + 1) + " of " + items.length)
+                         : ""
 
-        delegate: Item {
-            width: itemList.width
-            height: root.sh * 0.0583333 //28
+        Item {
+            anchors.fill: parent
 
-            Item {
-                id: textClip
-                width: Math.min(rowText.implicitWidth, itemList.width)
-                height: parent.height
-                clip: true
+            // Optional Play All / Shuffle / Write NFC Card header strip for collections & playlists
+            Row {
+                id: actionBar
+                visible: itemListRoot.headerActions.length > 0
+                x: shell.contentMarginX
+                y: Math.round(parent.height * 0.036)
+                spacing: Math.round(parent.width * 0.016)
+                height: visible ? Math.round(parent.height * 0.135) : 0
 
-                Rectangle {
-                    color: root.accentColor
-                    anchors.fill: rowText
-                    visible: itemList.currentIndex === index && !letterNavActive
-                }
-
-                Text {
-                    id: rowText
-                    text: {
-                        if (modelData.type === "folder") return (modelData.title || "") + "/"
-                        if (modelData.type === "episode" && modelData.grandparentTitle) {
-                            var sNum = (modelData.parentIndex != null) ? modelData.parentIndex : "?"
-                            var eNum = (modelData.index != null) ? modelData.index : "?"
-                            return modelData.grandparentTitle + " S" + sNum + "E" + eNum
-                                   + ": " + (modelData.title || "")
-                        }
-                        var base = modelData.title || ""
-                        return modelData.editionTitle ? base + " (" + modelData.editionTitle + ")" : base
+                Repeater {
+                    model: itemListRoot.headerActions
+                    ComcastPill {
+                        width: Math.round((shell.stageW - shell.contentMarginX * 2 - actionBar.spacing * (itemListRoot.headerActions.length - 1)) / Math.max(2, itemListRoot.headerActions.length))
+                        height: actionBar.height
+                        text: modelData.label
+                        selected: itemListRoot.focusZone === "actions" && itemListRoot.actionIndex === index
+                        fontPixelSize: Math.max(10, Math.round(height * 0.45))
                     }
-                    color: (itemList.currentIndex === index && !letterNavActive)
-                       ? root.surfaceColor : root.primaryColor
-                    // Watched rows fade toward the background; the focused row stays solid.
-                    opacity: (!(itemList.currentIndex === index && !letterNavActive) && moduleRoot.isWatched(modelData))
-                             ? moduleRoot.watchedOpacity : 1.0
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 0
-                    topPadding: root.sh * 0.0041667 //2
-                    leftPadding: root.sw * 0.009375 //6
-                    rightPadding: root.sw * 0.009375 //6
-                    bottomPadding: root.sh * 0.00625 //3
-                    font.pixelSize: root.sh * 0.05 //24
-                }
-
-                SequentialAnimation {
-                    running: (itemList.currentIndex === index) &&
-                             (rowText.implicitWidth > textClip.width)
-                    loops: Animation.Infinite
-                    onRunningChanged: if (!running) rowText.x = 0
-                    PauseAnimation { duration: 1500 }
-                    NumberAnimation {
-                        target: rowText; property: "x"
-                        to: textClip.width - rowText.implicitWidth
-                        duration: Math.abs(to) * 20
-                    }
-                    PauseAnimation { duration: 2000 }
-                    PropertyAction { target: rowText; property: "x"; value: 0 }
                 }
             }
-        }
-    }
 
-    // Letter navigation panel
-    ListView {
-        id: letterList
-        model: letterIndex
-        visible: showLetterNav && letterIndex.length > 0
-        opacity: letterNavActive ? 1.0 : 0.3
-        anchors.left: itemList.right
-        anchors.leftMargin: root.sw * 0.0375 //24
-        anchors.top: itemList.top
-        width: root.sw * 0.0328125 //21
-        height: itemList.height
-        clip: true
-        focus: false
+            // Loading / Empty / Error status
+            Text {
+                visible: itemListRoot.isLoading || itemListRoot.errorMessage !== "" || itemListRoot.items.length === 0
+                anchors.centerIn: parent
+                width: parent.width * 0.78
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: itemListRoot.isLoading ? "Loading titles from Plex..."
+                      : (itemListRoot.errorMessage !== "" ? itemListRoot.errorMessage : "No titles found in this category.")
+                color: ComcastTheme.textMuted
+                font.family: shell.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(12, Math.round(parent.height * 0.082))
+                style: Text.Raised
+                styleColor: ComcastTheme.textShadow
+            }
 
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) {
-                currentIndex--
-            }
-            else {
-                currentIndex = count - 1
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Beginning)
-            }
-            itemList.currentIndex = letterIndex[currentIndex].firstIndex
-            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
-        }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) {
-                currentIndex++
-            }
-            else {
-                currentIndex = 0
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Beginning)
-            }
-            itemList.currentIndex = letterIndex[currentIndex].firstIndex
-            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
-        }
-        Keys.onReturnPressed: {
-            letterNavActive = false
-            itemList.forceActiveFocus()
-        }
-        Keys.onLeftPressed: {
-            letterNavActive = false
-            itemList.forceActiveFocus()
-        }
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                letterNavActive = false
-                itemList.forceActiveFocus()
-                event.accepted = true
-            }
-        }
-
-        delegate: Item {
-            width: letterList.width
-            height: root.sh * 0.04375 //21
+            // Scrollable Comcast On Demand List
+            readonly property real listTopY: actionBar.visible
+                                             ? (actionBar.y + actionBar.height + Math.round(parent.height * 0.025))
+                                             : Math.round(parent.height * 0.036)
+            readonly property real bottomReserve: Math.round(parent.height * 0.115)
+            readonly property real letterSidebarW: (itemListRoot.showLetterNav && itemListRoot.letterIndex.length > 0)
+                                                   ? Math.round(parent.width * 0.056) : 0
 
             Rectangle {
-                color: root.accentColor
-                anchors.fill: parent
-                visible: letterList.currentIndex === index && letterNavActive
+                visible: !itemListRoot.isLoading && itemListRoot.items.length > 0
+                x: shell.contentMarginX
+                y: parent.listTopY
+                width: parent.width - shell.contentMarginX * 2 - (parent.letterSidebarW > 0 ? parent.letterSidebarW + Math.round(parent.width * 0.014) : 0)
+                height: parent.height - parent.listTopY - parent.bottomReserve
+                radius: Math.max(3, Math.round(shell.stageH * 0.008))
+                color: "#0F2652"
+                border.width: 1
+                border.color: "#436AA5"
+                clip: true
+
+                ListView {
+                    id: itemList
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    model: itemListRoot.items
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    readonly property real rowH: Math.max(24, Math.floor(height / (actionBar.visible ? 5 : 6)))
+
+                    delegate: ComcastListRow {
+                        width: itemList.width
+                        height: itemList.rowH
+                        rowIndex: index
+                        title: itemListRoot.rowTitle(modelData)
+                        prefixText: itemListRoot.rowPrefix(modelData)
+                        rightText: itemListRoot.rowRightText(modelData)
+                        badgeText: (typeof moduleRoot !== "undefined" && moduleRoot)
+                                   ? moduleRoot.formatResolutionBadge(modelData.videoResolution) : ""
+                        progressRatio: itemListRoot.rowProgress(modelData)
+                        watched: (typeof moduleRoot !== "undefined" && moduleRoot) ? moduleRoot.isWatched(modelData) : false
+                        showWatched: (typeof moduleRoot !== "undefined" && moduleRoot) ? moduleRoot.showWatchedIndicators : false
+                        selected: itemListRoot.focusZone === "list" && itemList.currentIndex === index
+                    }
+                }
             }
 
-            Text {
-                text: modelData.letter
-                color: (letterList.currentIndex === index && letterNavActive)
-                       ? root.surfaceColor : root.primaryColor
-                font.family: root.globalFont
-                font.capitalization: Font.AllUppercase
-                font.pixelSize: root.sh * 0.0354167 //17
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.right: parent.right
-                rightPadding: root.sw * 0.009375 //6
-                topPadding: root.sh * 0.0041667 //2
-                bottomPadding: root.sh * 0.00625 //3
+            // A-Z Quick-Jump Sidebar
+            Rectangle {
+                visible: !itemListRoot.isLoading && itemListRoot.showLetterNav && itemListRoot.letterIndex.length > 0
+                x: parent.width - shell.contentMarginX - parent.letterSidebarW
+                y: parent.listTopY
+                width: parent.letterSidebarW
+                height: parent.height - parent.listTopY - parent.bottomReserve
+                radius: Math.max(3, Math.round(shell.stageH * 0.008))
+                color: itemListRoot.letterNavActive ? "#1D4282" : "#0F2652"
+                border.width: 1
+                border.color: itemListRoot.letterNavActive ? ComcastTheme.textYellow : "#436AA5"
+                clip: true
+
+                ListView {
+                    id: letterList
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    model: itemListRoot.letterIndex
+                    clip: true
+
+                    delegate: Item {
+                        width: letterList.width
+                        height: Math.max(16, Math.floor(letterList.height / Math.min(10, Math.max(1, itemListRoot.letterIndex.length))))
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 2
+                            color: ComcastTheme.pillYellowMid
+                            visible: letterList.currentIndex === index && itemListRoot.letterNavActive
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.letter
+                            color: (letterList.currentIndex === index && itemListRoot.letterNavActive)
+                                   ? ComcastTheme.textSelectedDark
+                                   : (letterList.currentIndex === index ? ComcastTheme.textYellow : ComcastTheme.textWhite)
+                            font.family: shell.fontBold
+                            font.bold: true
+                            font.pixelSize: Math.max(9, Math.round(height * 0.62))
+                        }
+                    }
+                }
+            }
+
+            // Bottom "More ▼ Choices" / page scroll indicator
+            Row {
+                visible: !itemListRoot.isLoading && itemListRoot.items.length > (actionBar.visible ? 5 : 6)
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Math.round(parent.height * 0.024)
+                spacing: Math.round(parent.width * 0.012)
+
+                Text {
+                    visible: !itemList.atYBeginning
+                    text: "\u25B2"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(shell.bodyH * 0.064))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    text: "More"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.072))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    visible: !itemList.atYEnd
+                    text: "\u25BC"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(shell.bodyH * 0.064))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    text: "Choices"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.072))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
             }
         }
     }
 
-    // Footer
-    Text {
-        id: footer
-        text: showLetterNav
-              ? root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.browse + ":BROWSE " + root.hints.select + ":SELECT"
-              : root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
-    }
-
-    // Writes a card for the whole set. The ref carries the collection's or
-    // playlist's ratingKey — these are server-local, user-created objects with no
-    // metadata-agent guid to be portable with — and the rows behind it are
-    // resolved when the card is tapped, so the card follows the set.
-    //
-    // The kind suffix keeps a card file readable on disk, the way the year does
-    // for a movie: "80s Action (Collection).txt" reads apart from the movie of
-    // the same name.
     NfcCardWriter {
         id: cardWriter
         anchors.fill: parent
+        z: 600
         offerShuffle: true
-        // A set of movies has no episodes to sequence, so the show/season wording
-        // would read wrong here.
         orderedLabel: "In Order"
         shuffleLabel: "Shuffled"
         cardRef: (itemListRoot.canQueue && itemListRoot.ratingKey !== "")
@@ -704,6 +715,6 @@ FocusScope {
                  : ""
         cardTitle: itemListRoot.listTitle
                    + (itemListRoot.listType === "collection_items" ? " (Collection)" : " (Playlist)")
-        onClosed: itemList.forceActiveFocus()
+        onClosed: itemListRoot.forceActiveFocus()
     }
 }

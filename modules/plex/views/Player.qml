@@ -1,4 +1,5 @@
 import QtQuick
+import "../components"
 
 FocusScope {
     id: playerRoot
@@ -18,6 +19,7 @@ FocusScope {
     property string partId:       navParams.partId       || ""
     property string sessionId:    navParams.sessionId    || ""
     property int    viewOffset:   navParams.viewOffset   || 0
+    property string forceStartMode: navParams.forceStartMode || ""
     property string itemTitle:    navParams.title        || ""
     property var    audioStreams:     navParams.audioStreams     || []
     property var    subtitleStreams:  navParams.subtitleStreams  || []
@@ -531,7 +533,11 @@ FocusScope {
         autoplayNext  = allowAutoplay && (autoplayRaw === true || autoplayRaw === "ON")
         resolveSkipMode()
 
-        if (resumeSetting === "ask" && viewOffset > 0) {
+        if (forceStartMode === "beginning") {
+            startFromBeginning()
+        } else if (forceStartMode === "resume") {
+            beginPlayback(viewOffset)
+        } else if (resumeSetting === "ask" && viewOffset > 0) {
             overlayVisible = true
         } else {
             beginPlayback(viewOffset)
@@ -558,68 +564,101 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: root.surfaceColor
+        color: ComcastTheme.bodyBottom
         visible: overlayVisible
 
         Rectangle {
-            id: dialogRect
-            color: root.surfaceColor
             anchors.centerIn: parent
-            width: root.sw * 0.76875
-            height: root.sh * 0.2833333
+            width: Math.round(Math.min(root.sw, root.sh * 4.0 / 3.0) * 0.74)
+            height: Math.round(root.sh * 0.44)
+            radius: Math.max(6, Math.round(root.sh * 0.02))
+            border.width: 2
+            border.color: ComcastTheme.modalBorder
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: ComcastTheme.modalBgTop }
+                GradientStop { position: 1.0; color: ComcastTheme.modalBgBottom }
+            }
+            clip: true
 
-            Column {
-                id: dialogColumn
-                anchors.fill: parent
-                spacing: root.sh * 0.05
-
-                Text {
-                    text: "RESUME PLAYBACK?"
-                    color: root.secondaryColor
-                    font.family: root.globalFont
-                    font.pixelSize: root.sh * 0.0333333
-                    anchors.horizontalCenter: parent.horizontalCenter
+            Rectangle {
+                id: resumeHeader
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: Math.round(root.sh * 0.095)
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: ComcastTheme.bannerStop0 }
+                    GradientStop { position: 0.55; color: ComcastTheme.bannerStop2 }
+                    GradientStop { position: 0.94; color: ComcastTheme.bannerStop3 }
+                    GradientStop { position: 1.0; color: ComcastTheme.grooveDark }
                 }
 
                 Column {
-                    Repeater {
-                        model: [
-                            "Resume from " + formatTime(viewOffset),
-                            "Start from the beginning"
-                        ]
-                        delegate: Item {
-                            width: dialogColumn.width
-                            height: root.sh * 0.0583333
+                    anchors.centerIn: parent
+                    width: parent.width * 0.9
+                    spacing: 2
 
-                            Rectangle {
-                                anchors.fill: delegateText
-                                color: root.accentColor
-                                visible: index === choiceIndex
-                            }
-
-                            Text {
-                                id: delegateText
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData
-                                color: index === choiceIndex ? root.surfaceColor : root.primaryColor
-                                font.family: root.globalFont
-                                font.capitalization: Font.AllUppercase
-                                topPadding: root.sh * 0.0041667
-                                leftPadding: root.sw * 0.009375
-                                rightPadding: root.sw * 0.009375
-                                bottomPadding: root.sh * 0.00625
-                                font.pixelSize: root.sh * 0.0416667
-                            }
-                        }
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "Resume Playback?"
+                        color: ComcastTheme.textYellow
+                        font.family: root.comcastFontBold
+                        font.bold: true
+                        font.pixelSize: Math.max(12, Math.round(root.sh * 0.040))
+                        style: Text.Raised
+                        styleColor: ComcastTheme.textShadow
                     }
+                    Text {
+                        visible: playerRoot.itemTitle !== ""
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: playerRoot.itemTitle
+                        color: ComcastTheme.textWhite
+                        font.family: root.comcastFontBold
+                        font.bold: true
+                        font.pixelSize: Math.max(10, Math.round(root.sh * 0.028))
+                        elide: Text.ElideRight
+                        style: Text.Raised
+                        styleColor: ComcastTheme.textShadow
+                    }
+                }
+            }
+
+            Column {
+                anchors.top: resumeHeader.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: Math.round(root.sh * 0.03)
+                spacing: Math.round(root.sh * 0.022)
+
+                ComcastPill {
+                    width: Math.round(parent.width * 0.80)
+                    height: Math.round(root.sh * 0.078)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Resume from " + formatTime(viewOffset)
+                    selected: choiceIndex === 0
+                    fontPixelSize: Math.max(11, Math.round(root.sh * 0.035))
+                }
+
+                ComcastPill {
+                    width: Math.round(parent.width * 0.80)
+                    height: Math.round(root.sh * 0.078)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Play from Beginning"
+                    selected: choiceIndex === 1
+                    fontPixelSize: Math.max(11, Math.round(root.sh * 0.035))
                 }
 
                 Text {
-                    text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-                    color: root.tertiaryColor
-                    font.family: root.globalFont
-                    font.pixelSize: root.sh * 0.0333333
+                    text: (root.hints.back || "[ESC]") + " Back  \u2022  "
+                          + (root.hints.navigate || "[ARROWS]") + " Move  \u2022  "
+                          + (root.hints.select || "[ENTER]") + " Select"
+                    color: ComcastTheme.textMuted
+                    font.family: root.comcastFontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(root.sh * 0.027))
                     anchors.horizontalCenter: parent.horizontalCenter
                 }
             }

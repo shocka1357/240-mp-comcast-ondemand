@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QHash>
+#include <QSet>
+#include <QPair>
 #include <functional>
 #include <openssl/evp.h>
 
@@ -51,12 +53,26 @@ public:
     Q_INVOKABLE void load_section_hubs(const QString &sectionId);
     Q_INVOKABLE void load_items_for_hub(const QString &hubKey);
     Q_INVOKABLE void load_library_all(const QString &sectionId);
+    Q_INVOKABLE void load_unwatched(const QString &sectionId);
     Q_INVOKABLE void load_collections(const QString &sectionId);
     Q_INVOKABLE void load_collection_items(const QString &ratingKey);
     Q_INVOKABLE void load_playlists(const QString &sectionId);
     Q_INVOKABLE void load_playlist_items(const QString &ratingKey);
     Q_INVOKABLE void load_categories(const QString &sectionId);
     Q_INVOKABLE void load_category_items(const QString &sectionId, const QString &filterKey);
+    Q_INVOKABLE void search_plex(const QString &query);
+    Q_INVOKABLE void load_featured();
+    Q_INVOKABLE void load_hd_items();
+    Q_INVOKABLE void load_kids_items();
+    Q_INVOKABLE void load_recently_added();
+    Q_INVOKABLE void load_studios(const QString &sectionId = QString());
+    Q_INVOKABLE void load_studio_items(const QString &sectionId, const QString &studioKey);
+    Q_INVOKABLE void load_all_genres();
+    Q_INVOKABLE void load_all_collections();
+    Q_INVOKABLE void load_all_playlists();
+    Q_INVOKABLE QStringList get_saved_searches() const;
+    Q_INVOKABLE void save_search(const QString &query);
+    Q_INVOKABLE void delete_search(const QString &query);
     // Folder browsing (Plex's "by folder" library view). folderKey is empty for a
     // section's top level and otherwise the key the server put on the folder row
     // being opened. Emits folderLoaded with a mix of folder rows (type "folder",
@@ -162,6 +178,9 @@ signals:
     void categoriesLoaded(const QVariant &categories);
     void folderLoaded(const QVariant &items);
     void capabilitiesLoaded(const QVariant &capabilities);
+    void searchResultsLoaded(const QVariant &items);
+    void featuredLoaded(const QVariant &items);
+    void savedSearchesChanged();
 
     void itemLoaded(const QVariant &detail);
     void showYearReady(const QString &showRatingKey, int year);
@@ -209,7 +228,12 @@ private:
     QString clientId() const;   // UUID, stored in plex_auth.json
 
     // Item formatting helpers
+    QString photoTranscodeUrl(const QString &path, int width = 640, int height = 480) const;
+    static QStringList extractTags(const QJsonArray &arr, int maxCount = 8);
     QVariantMap formatItem(const QJsonObject &m) const;
+    // Fetch enabled library sections matching optional type filter (e.g. {"movie","show"}).
+    void fetchEnabledSections(const QSet<QString> &allowedTypes,
+                              std::function<void(const QList<QPair<QString, QPair<QString, QString>>> &)> callback);
     // Builds the full playable detail map (streams, selections, transcode flag)
     // from a single /library/metadata Metadata object. Shared by load_item_detail
     // and load_next_episode.

@@ -1,0 +1,8 @@
+singleton ComcastTheme 1.0 ComcastTheme.qml
+ComcastLogo 1.0 ComcastLogo.qml
+ComcastPipPreview 1.0 ComcastPipPreview.qml
+ComcastPill 1.0 ComcastPill.qml
+ComcastListRow 1.0 ComcastListRow.qml
+ComcastModal 1.0 ComcastModal.qml
+ComcastPillGrid 1.0 ComcastPillGrid.qml
+ComcastShell 1.0 ComcastShell.qml
