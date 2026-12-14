@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - 'shocka1357/**'
   pull_request:
 
 jobs:
@@ -34,7 +33,6 @@ jobs:
             qml6-module-qtquick \
             qml6-module-qtquick-controls \
             qml6-module-qtquick-window \
-            qml6-module-qtquick-effects \
             libdrm-dev \
             libssl-dev \
             libsdl2-dev \
@@ -91,7 +89,6 @@ jobs:
             qml6-module-qtquick \
             qml6-module-qtquick-controls \
             qml6-module-qtquick-window \
-            qml6-module-qtquick-effects \
             libdrm-dev \
             libssl-dev \
             libsdl2-dev \
