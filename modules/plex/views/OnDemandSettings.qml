@@ -89,7 +89,7 @@ FocusScope {
             id: "header_branding",
             label: "Header Branding",
             value: headerBranding === "Comcast Classic" ? "Comcast" : "Plex",
-            description: "Switch the top-left crescent wordmark between Plex Classic and Comcast Classic."
+            description: "Switch the top-left header logo between Plex Classic (plex>) and Comcast Classic."
         })
         pills.push({
             id: "display_framing",
