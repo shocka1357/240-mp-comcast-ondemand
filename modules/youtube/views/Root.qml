@@ -15,14 +15,13 @@ FocusScope {
     property string moduleName: _moduleInfo.name || "YouTube"
     property string moduleIcon: _moduleInfo.icon || ""
 
-    // Mirror Comcast On Demand chrome preferences so YouTube matches the main hub seamlessly
-    property string headerBranding: "Plex Classic"
+    // YouTube views always display the retro 2005-2011 You[Tube] header logo while
+    // mirroring the user's 4:3 / 16:9 display framing setting from Plex On Demand.
+    property string headerBranding: "YouTube Classic"
     property string displayFraming: "4:3 Classic"
 
     function refreshChromeSettings() {
         if (!appCore) return
-        var branding = appCore.get_setting("com.240mp.plex", "header_branding")
-        headerBranding = (branding === "Comcast Classic") ? "Comcast Classic" : "Plex Classic"
         var framing = appCore.get_setting("com.240mp.plex", "display_framing")
         displayFraming = (framing === "16:9 Expanded") ? "16:9 Expanded" : "4:3 Classic"
     }

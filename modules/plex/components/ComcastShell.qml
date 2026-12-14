@@ -13,7 +13,7 @@ Item {
     property string infoTitle: ""              // Row 2 warm pale-yellow bold text
     property string infoSubtitle: ""           // Optional compact metadata line (e.g. "PG-13 • 1999 • 2h 16m • HD")
     property string infoDescription: ""        // Rows 3-4 bold white wrapped text
-    property string badgeMode: "on_demand"     // "on_demand" -> ON DEMAND | "tv_guide" -> TV GUIDE | "youtube" -> YOU TUBE
+    property string badgeMode: "on_demand"     // "on_demand" -> ON DEMAND | "tv_guide" -> TV GUIDE | "youtube" -> retro You[Tube] logo + ON DEMAND badge
     property string pipImageUrl: ""
     property string pipCaptionTitle: ""
     property string pipCaptionSubtitle: ""
@@ -165,14 +165,14 @@ Item {
             width: shellRoot.leftColW
             height: shellRoot.headerH
 
-            // Left: Comcast / Plex Classic crescent wordmark
+            // Left: Plex Classic (plex>) / Comcast Classic / retro 2005-2011 YouTube Classic logo
             ComcastLogo {
                 anchors.left: parent.left
                 anchors.leftMargin: Math.round(shellRoot.stageW * 0.068)
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: Math.round(shellRoot.stageH * 0.008)
                 height: Math.round(shellRoot.stageH * 0.096)
-                branding: shellRoot.headerBranding
+                branding: shellRoot.badgeMode === "youtube" ? "YouTube Classic" : shellRoot.headerBranding
             }
 
             // Right: Glossy red beveled ON DEMAND / TV GUIDE square badge
@@ -220,25 +220,21 @@ Item {
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: shellRoot.badgeMode === "tv_guide" ? "TV"
-                                  : (shellRoot.badgeMode === "youtube" ? "YOU" : "ON")
+                            text: shellRoot.badgeMode === "tv_guide" ? "TV" : "ON"
                             color: "#FFFFFF"
                             font.family: shellRoot.fontBold
                             font.bold: true
-                            font.pixelSize: Math.max(10, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.52
-                                                                                      : (shellRoot.badgeMode === "youtube" ? 0.42 : 0.46))))
+                            font.pixelSize: Math.max(10, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.52 : 0.46)))
                         }
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: shellRoot.badgeMode === "tv_guide" ? "GUIDE"
-                                  : (shellRoot.badgeMode === "youtube" ? "TUBE" : "DEMAND")
+                            text: shellRoot.badgeMode === "tv_guide" ? "GUIDE" : "DEMAND"
                             color: "#FFFFFF"
                             font.family: shellRoot.fontNarrow
                             font.bold: true
-                            font.pixelSize: Math.max(8, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.34
-                                                                                     : (shellRoot.badgeMode === "youtube" ? 0.36 : 0.29))))
-                            font.letterSpacing: shellRoot.badgeMode === "on_demand" ? 0.2 : 0.4
+                            font.pixelSize: Math.max(8, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.34 : 0.29)))
+                            font.letterSpacing: shellRoot.badgeMode === "tv_guide" ? 0.4 : 0.2
                         }
                     }
                 }

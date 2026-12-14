@@ -6,13 +6,13 @@ A nostalgic mid-2000s **Comcast On Demand / i-Guide** Plex frontend built on [24
 
 - **Boots Straight Into Comcast On Demand (Plex)**: Launches directly into the classic 2-column × 5-row glossy stadium-pill On Demand hub with zero VCR blue startup flash, while keeping full access to 240-MP System Settings, Remap Controls, App Updates, and the classic 240-MP module list.
 - **Pixel-Authentic Mid-2000s i-Guide Chrome**:
-  - Top-left navy header with the **Plex Classic** (`plex>` with gold chevron) logo by default (switchable to **Comcast Classic** red crescent in On Demand Settings), live local clock (`2:28pm`), and red square `ON DEMAND` badge (automatically switches to `TV GUIDE` inside Live TV and `YOU TUBE` inside YouTube).
+  - Top-left navy header with the **Plex Classic** (`plex>` with gold chevron) logo by default (switchable to **Comcast Classic** red crescent in On Demand Settings, and automatically switching to the retro 2005–2011 **`You[Tube]`** logo inside YouTube), live local clock (`2:28pm`), and red square `ON DEMAND` badge (automatically switches to `TV GUIDE` inside Live TV).
   - Top-right Picture-in-Picture preview window showing live Plex movie/episode artwork, YouTube video thumbnails, and rotating featured barker promos (with a crisp bundled fallback graphic so it is never blank).
   - Middle-left metallic steel-blue info banner showing section icon, pale-yellow focused title, ratings/runtime/HD metadata, and wrapped program synopsis.
   - Classic flat blue beveled stadium pills with creamy butter-yellow focus highlight and **`More ▼ Choices`** multi-page navigation.
   - 4:3-native stage proportions on CRT/4:3 displays, plus full-bleed edge-to-edge chrome bars with a centered 4:3 (or optional 16:9 Expanded) stage on widescreen HDTVs.
 - **Baked-In YouTube On Demand**:
-  - Dedicated **YouTube** pill right on Page 1 of the On Demand hub (and accessible from the Plex PIN sign-in screen too) with the `YOU TUBE` red header badge.
+  - Dedicated **YouTube** pill right on Page 1 of the On Demand hub (and accessible from the Plex PIN sign-in screen too), displaying the authentic retro 2005–2011 **`You[Tube]`** header logo alongside the red `ON DEMAND` badge.
   - Full Comcast i-Guide styling across **Subscriptions**, **Channels** (with A–Z quick-jump), **Playlists** (`Play All` / `Shuffle`), **Watch Later** (Right arrow to save/remove), **History**, and **Resume Playback** prompts — complete with live YouTube video thumbnails in the PiP preview window.
 - **Rich Live Plex Integration**:
   - Global **Find Shows** search (`Search TV & On Demand`) with D-pad on-screen keypad + direct hardware keyboard typing and persistent **Saved Searches**.
