@@ -78,8 +78,8 @@
       "key": "header_branding",
       "label": "Header Branding",
       "type": "list_single",
-      "options": ["Comcast Classic", "Plex Classic"],
-      "default": "Comcast Classic"
+      "options": ["Plex Classic", "Comcast Classic"],
+      "default": "Plex Classic"
     },
     {
       "key": "display_framing",

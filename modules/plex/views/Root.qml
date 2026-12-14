@@ -19,7 +19,7 @@ FocusScope {
     property string moduleIcon: _moduleInfo.icon || ""
 
     // Live Comcast UI preferences (updated immediately when changed in OnDemandSettings)
-    property string headerBranding: "Comcast Classic"
+    property string headerBranding: "Plex Classic"
     property string displayFraming: "4:3 Classic"
     property bool showWatchedIndicators: false
 
@@ -30,7 +30,7 @@ FocusScope {
     function refreshSettings() {
         if (!appCore) return
         var branding = appCore.get_setting(moduleId, "header_branding")
-        headerBranding = (branding === "Plex Classic") ? "Plex Classic" : "Comcast Classic"
+        headerBranding = (branding === "Comcast Classic") ? "Comcast Classic" : "Plex Classic"
         var framing = appCore.get_setting(moduleId, "display_framing")
         displayFraming = (framing === "16:9 Expanded") ? "16:9 Expanded" : "4:3 Classic"
         var watched = appCore.get_setting(moduleId, "watched_indicators")

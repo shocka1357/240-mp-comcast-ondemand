@@ -6,7 +6,7 @@ A nostalgic mid-2000s **Comcast On Demand / i-Guide** Plex frontend built on [24
 
 - **Boots Straight Into Comcast On Demand (Plex)**: Launches directly into the classic 2-column × 5-row glossy stadium-pill On Demand hub with zero VCR blue startup flash, while keeping full access to 240-MP System Settings, Remap Controls, App Updates, and the classic 240-MP module list.
 - **Pixel-Authentic Mid-2000s i-Guide Chrome**:
-  - Top-left navy header with sweeping red crescent wordmark (switchable between **Comcast Classic** and **Plex Classic** in On Demand Settings), live local clock (`2:28pm`), and red square `ON DEMAND` badge (automatically switches to `TV GUIDE` inside Live TV and `YOU TUBE` inside YouTube).
+  - Top-left navy header with sweeping red crescent wordmark (**Plex Classic** `plex` by default, switchable to **Comcast Classic** in On Demand Settings), live local clock (`2:28pm`), and red square `ON DEMAND` badge (automatically switches to `TV GUIDE` inside Live TV and `YOU TUBE` inside YouTube).
   - Top-right Picture-in-Picture preview window showing live Plex movie/episode artwork, YouTube video thumbnails, and rotating featured barker promos (with a crisp bundled fallback graphic so it is never blank).
   - Middle-left metallic steel-blue info banner showing section icon, pale-yellow focused title, ratings/runtime/HD metadata, and wrapped program synopsis.
   - Classic flat blue beveled stadium pills with creamy butter-yellow focus highlight and **`More ▼ Choices`** multi-page navigation.

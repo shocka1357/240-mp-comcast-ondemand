@@ -23,7 +23,7 @@ Item {
 
     // Exposed stage geometry so child screens size proportionally without hardcoded pixels
     readonly property string headerBranding: (typeof moduleRoot !== "undefined" && moduleRoot && moduleRoot.headerBranding)
-                                             ? moduleRoot.headerBranding : "Comcast Classic"
+                                             ? moduleRoot.headerBranding : "Plex Classic"
     readonly property string displayFraming: (typeof moduleRoot !== "undefined" && moduleRoot && moduleRoot.displayFraming)
                                              ? moduleRoot.displayFraming : "4:3 Classic"
     readonly property bool expandedFraming: displayFraming === "16:9 Expanded"

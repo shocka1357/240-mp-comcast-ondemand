@@ -16,7 +16,7 @@ FocusScope {
     readonly property string moduleId: (typeof moduleRoot !== "undefined" && moduleRoot)
                                        ? moduleRoot.moduleId : "com.240mp.plex"
 
-    property string headerBranding: "Comcast Classic"
+    property string headerBranding: "Plex Classic"
     property string displayFraming: "4:3 Classic"
     property string videoQuality: "auto"
     property bool autoSignIn: false
@@ -62,7 +62,7 @@ FocusScope {
     function loadAllSettings() {
         if (appCore) {
             var b = appCore.get_setting(moduleId, "header_branding")
-            headerBranding = (b === "Plex Classic") ? "Plex Classic" : "Comcast Classic"
+            headerBranding = (b === "Comcast Classic") ? "Comcast Classic" : "Plex Classic"
             var f = appCore.get_setting(moduleId, "display_framing")
             displayFraming = (f === "16:9 Expanded") ? "16:9 Expanded" : "4:3 Classic"
             videoQuality = appCore.get_setting(moduleId, "video_quality") || "auto"
@@ -88,8 +88,8 @@ FocusScope {
         pills.push({
             id: "header_branding",
             label: "Header Branding",
-            value: headerBranding === "Plex Classic" ? "Plex" : "Comcast",
-            description: "Switch the top-left crescent wordmark between Comcast Classic and Plex Classic."
+            value: headerBranding === "Comcast Classic" ? "Comcast" : "Plex",
+            description: "Switch the top-left crescent wordmark between Plex Classic and Comcast Classic."
         })
         pills.push({
             id: "display_framing",
@@ -178,7 +178,7 @@ FocusScope {
     function activatePill(item) {
         if (!item) return
         if (item.id === "header_branding") {
-            headerBranding = (headerBranding === "Comcast Classic") ? "Plex Classic" : "Comcast Classic"
+            headerBranding = (headerBranding === "Plex Classic") ? "Comcast Classic" : "Plex Classic"
             appCore.save_setting(moduleId, "header_branding", headerBranding)
         } else if (item.id === "display_framing") {
             displayFraming = (displayFraming === "4:3 Classic") ? "16:9 Expanded" : "4:3 Classic"

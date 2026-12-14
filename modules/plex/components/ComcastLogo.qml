@@ -1,29 +1,31 @@
 import QtQuick
 
-// Custom vector Comcast / Plex Classic crescent logo matching the classic i-Guide header 1:1.
+// Custom vector Plex / Comcast Classic red-crescent logo matching the classic i-Guide header 1:1.
 Item {
     id: logoRoot
 
-    // "Comcast Classic" -> "comcast" | "Plex Classic" -> "plex"
-    property string branding: "Comcast Classic"
+    // "Plex Classic" (default) -> "plex" | "Comcast Classic" -> "comcast"
+    property string branding: "Plex Classic"
     property string fontBold: (typeof root !== "undefined" && root.comcastFontBold)
                               ? root.comcastFontBold : "Liberation Sans"
 
-    readonly property bool isPlexBrand: branding === "Plex Classic"
+    readonly property bool isPlexBrand: branding !== "Comcast Classic"
     readonly property string wordmarkText: isPlexBrand ? "plex" : "comcast"
 
     implicitWidth: height * (isPlexBrand ? 2.55 : 3.65)
     implicitHeight: 40
 
-    // Sleek, slender sweeping crimson crescent arc around the left of the wordmark
+    // Sleek, slender sweeping crimson crescent arc cradling the left of the wordmark
     Canvas {
         id: crescentCanvas
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        width: logoRoot.height * 1.14
-        height: logoRoot.height * 1.14
+        width: logoRoot.height * (logoRoot.isPlexBrand ? 1.24 : 1.14)
+        height: logoRoot.height * (logoRoot.isPlexBrand ? 1.24 : 1.14)
         antialiasing: true
 
+        property bool plexMode: logoRoot.isPlexBrand
+        onPlexModeChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         Component.onCompleted: requestPaint()
@@ -35,17 +37,19 @@ Item {
             var h = height
             if (w <= 0 || h <= 0) return
 
-            // Slender crescent tapering cleanly at ~11 o'clock and ~5 o'clock
-            var cxOuter = w * 0.52
-            var cyOuter = h * 0.50
-            var rOuter  = h * 0.44
+            // Slender crimson crescent tapering cleanly at ~11 o'clock and ~5 o'clock.
+            // In Plex mode the arc is scaled slightly taller so the left stem and
+            // descender of lowercase "p" sit cleanly inside the sweep with zero overlap.
+            var cxOuter = w * (plexMode ? 0.50 : 0.52)
+            var cyOuter = h * (plexMode ? 0.51 : 0.50)
+            var rOuter  = h * (plexMode ? 0.45 : 0.44)
 
-            var cxInner = w * 0.59
-            var cyInner = h * 0.49
-            var rInner  = h * 0.40
+            var cxInner = w * (plexMode ? 0.575 : 0.59)
+            var cyInner = h * (plexMode ? 0.50 : 0.49)
+            var rInner  = h * (plexMode ? 0.41 : 0.40)
 
-            var startAngle = -Math.PI * 0.40
-            var endAngle   =  Math.PI * 0.55
+            var startAngle = -Math.PI * (plexMode ? 0.36 : 0.40)
+            var endAngle   =  Math.PI * (plexMode ? 0.52 : 0.55)
 
             ctx.beginPath()
             ctx.arc(cxOuter, cyOuter, rOuter, startAngle, endAngle, true)
@@ -56,30 +60,36 @@ Item {
         }
     }
 
+    readonly property real wordmarkX: Math.round(logoRoot.height * (logoRoot.isPlexBrand ? 0.30 : 0.25))
+    readonly property real wordmarkYOffset: logoRoot.isPlexBrand ? -Math.round(logoRoot.height * 0.04) : 0
+    readonly property int wordmarkPx: Math.max(10, Math.round(logoRoot.height * (logoRoot.isPlexBrand ? 0.78 : 0.72)))
+    readonly property real wordmarkSpacing: -logoRoot.height * (logoRoot.isPlexBrand ? 0.032 : 0.025)
+
     // Subtle wordmark shadow
     Text {
-        x: Math.round(logoRoot.height * 0.25) + 1
+        x: logoRoot.wordmarkX + 1
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: 1
+        anchors.verticalCenterOffset: logoRoot.wordmarkYOffset + 1
         text: logoRoot.wordmarkText
         color: ComcastTheme.textShadow
         font.family: logoRoot.fontBold
         font.bold: true
-        font.pixelSize: Math.max(10, Math.round(logoRoot.height * 0.72))
-        font.letterSpacing: -logoRoot.height * 0.025
+        font.pixelSize: logoRoot.wordmarkPx
+        font.letterSpacing: logoRoot.wordmarkSpacing
     }
 
     // Wordmark foreground
     Text {
         id: wordmark
-        x: Math.round(logoRoot.height * 0.25)
+        x: logoRoot.wordmarkX
         anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: logoRoot.wordmarkYOffset
         text: logoRoot.wordmarkText
         color: "#F0F4FA"
         font.family: logoRoot.fontBold
         font.bold: true
-        font.pixelSize: Math.max(10, Math.round(logoRoot.height * 0.72))
-        font.letterSpacing: -logoRoot.height * 0.025
+        font.pixelSize: logoRoot.wordmarkPx
+        font.letterSpacing: logoRoot.wordmarkSpacing
     }
 
     Text {
