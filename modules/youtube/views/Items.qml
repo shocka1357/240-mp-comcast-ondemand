@@ -1,6 +1,8 @@
 import QtQuick
-import Components
+import "../../plex/components"
 
+// Comcast On Demand YouTube Hub — 2-column flat pill menu for Subscriptions,
+// Channels, Playlists, Watch Later, History, and YouTube Settings.
 FocusScope {
     id: itemsRoot
 
@@ -8,168 +10,163 @@ FocusScope {
     property var navListState: navParams.navListState || ({})
 
     signal navigateTo(string path, var params, var listState)
+    signal openShellView(string path, var params)
     signal goBack()
+
+    property var menuPills: []
+    property string errorMessage: ""
+    property string pipPreviewUrl: ""
+    property string pipPreviewTitle: ""
+    property string pipPreviewSub: ""
+    property int channelCount: 0
+    property int playlistCount: 0
+
+    readonly property var focusedPill: pillGrid.currentItem
+
+    function buildMenu() {
+        var subsStatus = youtubeBackend.check_subscriptions()
+        var plStatus = youtubeBackend.check_playlists()
+        channelCount = subsStatus.channelCount || 0
+        playlistCount = plStatus.playlistCount || 0
+
+        var watchLater = youtubeBackend.getWatchLater() || []
+        var history = youtubeBackend.getHistory() || []
+
+        if (watchLater.length > 0 && watchLater[0].thumbUrl) {
+            pipPreviewUrl = watchLater[0].thumbUrl
+            pipPreviewTitle = watchLater[0].title || ""
+            pipPreviewSub = watchLater[0].channelName || "Watch Later"
+        } else if (history.length > 0 && history[0].thumbUrl) {
+            pipPreviewUrl = history[0].thumbUrl
+            pipPreviewTitle = history[0].title || ""
+            pipPreviewSub = history[0].channelName || "Recently Watched"
+        }
+
+        if (!subsStatus.ok && !plStatus.ok && watchLater.length === 0 && history.length === 0) {
+            if (subsStatus.fileExists)
+                errorMessage = subsStatus.error
+            else if (plStatus.fileExists)
+                errorMessage = plStatus.error
+            else
+                errorMessage = "Add youtube_subscriptions.txt or youtube_playlists.txt to your 240-MP data directory to browse channels and playlists."
+        } else {
+            errorMessage = ""
+        }
+
+        var pills = []
+        if (subsStatus.ok) {
+            pills.push({
+                id: "subscriptions",
+                label: "Subscriptions",
+                description: "Watch the newest uploads across " + channelCount + (channelCount === 1 ? " subscribed channel." : " subscribed channels.")
+            })
+            pills.push({
+                id: "channels",
+                label: "Channels",
+                description: "Browse your subscribed YouTube channels alphabetically with A\u2013Z jump."
+            })
+        }
+        if (plStatus.ok) {
+            pills.push({
+                id: "playlists",
+                label: "Playlists",
+                description: "Play or shuffle " + playlistCount + (playlistCount === 1 ? " curated YouTube playlist." : " curated YouTube playlists.")
+            })
+        }
+        if (watchLater.length > 0) {
+            pills.push({
+                id: "watchlater",
+                label: "Watch Later",
+                description: "View " + watchLater.length + (watchLater.length === 1 ? " video saved to watch later." : " videos saved to watch later.")
+            })
+        }
+        if (history.length > 0) {
+            pills.push({
+                id: "history",
+                label: "History",
+                description: "Resume or replay " + history.length + (history.length === 1 ? " recently watched video." : " recently watched videos.")
+            })
+        }
+        pills.push({
+            id: "settings",
+            label: "YouTube Settings",
+            description: "Configure playback resolution (480p/720p/1080p), resume prompt, autoplay, and Shorts."
+        })
+        pills.push({
+            id: "back",
+            label: "Back to On Demand",
+            description: "Return to the Comcast On Demand main menu."
+        })
+
+        menuPills = pills
+        if (pills.length > 0) {
+            var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
+            pillGrid.currentIndex = Math.max(0, Math.min(restore, pills.length - 1))
+        }
+    }
+
+    function activatePill(item, idx) {
+        if (!item) return
+        var state = { currentIndex: idx }
+        if (item.id === "subscriptions") {
+            navigateTo("Subscriptions.qml", { mode: "feed" }, state)
+        } else if (item.id === "channels") {
+            navigateTo("Channels.qml", {}, state)
+        } else if (item.id === "playlists") {
+            navigateTo("Playlists.qml", {}, state)
+        } else if (item.id === "watchlater") {
+            navigateTo("Subscriptions.qml", { mode: "watchlater" }, state)
+        } else if (item.id === "history") {
+            navigateTo("Subscriptions.qml", { mode: "history" }, state)
+        } else if (item.id === "settings") {
+            openShellView("views/ModuleSettings.qml", { moduleId: "com.240mp.youtube" })
+        } else if (item.id === "back") {
+            goBack()
+        }
+    }
+
+    Component.onCompleted: buildMenu()
 
     focus: true
     Keys.onPressed: function(event) {
+        if (pillGrid.handleKey(event)) return
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
             goBack()
             event.accepted = true
         }
     }
 
-    property var items: []
-    property bool isLoading: false
-    property string errorMessage: ""
+    ComcastShell {
+        id: shell
+        anchors.fill: parent
+        badgeMode: "youtube"
+        sectionTitle: "YouTube"
+        sectionIcon: "youtube"
+        infoTitle: itemsRoot.errorMessage !== ""
+                   ? "YouTube Setup"
+                   : (itemsRoot.focusedPill ? itemsRoot.focusedPill.label : "YouTube On Demand")
+        infoSubtitle: itemsRoot.errorMessage === ""
+                      ? ((channelCount > 0 ? (channelCount + (channelCount === 1 ? " Channel" : " Channels")) : "")
+                         + (channelCount > 0 && playlistCount > 0 ? " \u2022 " : "")
+                         + (playlistCount > 0 ? (playlistCount + (playlistCount === 1 ? " Playlist" : " Playlists")) : ""))
+                      : "Data Directory Configuration"
+        infoDescription: itemsRoot.errorMessage !== ""
+                         ? itemsRoot.errorMessage
+                         : (itemsRoot.focusedPill ? itemsRoot.focusedPill.description : "Watch YouTube On Demand.")
+        pipImageUrl: itemsRoot.pipPreviewUrl
+        pipCaptionTitle: itemsRoot.pipPreviewTitle
+        pipCaptionSubtitle: itemsRoot.pipPreviewSub
+        pipShowCaption: itemsRoot.pipPreviewTitle !== ""
+        footerHint: (root.hints.select || "[ENTER]") + " Select   "
+                    + (root.hints.navigate || "[ARROWS]") + " Move   "
+                    + (root.hints.back || "[ESC]") + " Back"
+        footerRightText: "YouTube On Demand"
 
-    // The subscriptions/playlists files and the watch-later/history files are
-    // local reads, so this menu builds synchronously — isLoading exists only
-    // for pattern parity with the other modules.
-    //
-    // The module loads when either youtube_subscriptions.txt or
-    // youtube_playlists.txt is usable; each file only gates its own entries.
-    Component.onCompleted: {
-        var subsStatus = youtubeBackend.check_subscriptions()
-        var plStatus = youtubeBackend.check_playlists()
-        if (!subsStatus.ok && !plStatus.ok) {
-            // A file that exists but failed its check has the more actionable
-            // error; with no files at all, point at both options.
-            if (subsStatus.fileExists)
-                errorMessage = subsStatus.error
-            else if (plStatus.fileExists)
-                errorMessage = plStatus.error
-            else
-                errorMessage = "REQUIRED FILES NOT FOUND\n\n"
-                             + "ADD YOUTUBE_SUBSCRIPTIONS.TXT OR YOUTUBE_PLAYLISTS.TXT\n\n"
-                             + "PLEASE SEE THE WIKI FOR DETAILS"
-            return
+        ComcastPillGrid {
+            id: pillGrid
+            anchors.fill: parent
+            items: itemsRoot.menuPills
+            onItemActivated: function(item, idx) { itemsRoot.activatePill(item, idx) }
         }
-        var list = []
-        if (subsStatus.ok)
-            list.push("Subscriptions", "Channels")
-        if (plStatus.ok)
-            list.push("Playlists")
-        if (youtubeBackend.getWatchLater().length > 0)
-            list.push("Watch Later")
-        if (youtubeBackend.getHistory().length > 0)
-            list.push("History")
-        items = list
-        var restore = navListState.currentIndex !== undefined ? navListState.currentIndex : 0
-        itemList.currentIndex = Math.min(restore, Math.max(0, itemList.count - 1))
-        itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
-    }
-
-    // ---
-    // UI
-    // ---
-
-    AppBar {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125
-        anchors.leftMargin: root.sw * 0.125
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-    }
-
-    // Loading / Error states
-    Text {
-        visible: isLoading
-        text: "LOADING..."
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage !== ""
-        text: errorMessage
-        color: root.secondaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        width: root.sw * 0.76875 //492 — long guidance lines wrap instead of clipping offscreen
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignHCenter
-        font.pixelSize: root.sh * 0.05 //24
-    }
-
-    // List
-    ListView {
-        id: itemList
-        model: itemsRoot.items
-        visible: !isLoading && errorMessage === ""
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25
-        anchors.leftMargin: root.sw * 0.115625
-        width: root.sw * 0.76875
-        height: root.sh * 0.525
-        clip: true
-        focus: true
-
-        delegate: Item {
-            width: itemList.width
-            height: root.sh * 0.0583333
-
-            Rectangle {
-                color: root.accentColor
-                anchors.fill: label
-                visible: itemList.currentIndex === index
-            }
-
-            Text {
-                id: label
-                text: modelData
-                color: itemList.currentIndex === index ? root.surfaceColor : root.primaryColor
-                font.family: root.globalFont
-                font.capitalization: Font.AllUppercase
-                font.pixelSize: root.sh * 0.05
-                anchors.verticalCenter: parent.verticalCenter
-                leftPadding: root.sw * 0.009375
-                rightPadding: root.sw * 0.009375
-                topPadding: root.sh * 0.0041667
-                bottomPadding: root.sh * 0.00625
-            }
-        }
-
-        Keys.onReturnPressed: {
-            var selected = itemsRoot.items[itemList.currentIndex]
-            if (!selected)
-                return
-            var state = { currentIndex: itemList.currentIndex }
-            if (selected === "Subscriptions")
-                navigateTo("Subscriptions.qml", { mode: "feed" }, state)
-            else if (selected === "Channels")
-                navigateTo("Channels.qml", {}, state)
-            else if (selected === "Playlists")
-                navigateTo("Playlists.qml", {}, state)
-            else if (selected === "Watch Later")
-                navigateTo("Subscriptions.qml", { mode: "watchlater" }, state)
-            else if (selected === "History")
-                navigateTo("Subscriptions.qml", { mode: "history" }, state)
-        }
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) currentIndex--
-            else currentIndex = count - 1
-        }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) currentIndex++
-            else currentIndex = 0
-        }
-    }
-
-    // Footer
-    Text {
-        id: footer
-        text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
     }
 }

@@ -71,6 +71,8 @@ FocusScope {
                 errorMsg = ""
                 pinCode = ""
                 plexBackend.start_pin_auth()
+            } else {
+                openShellView("modules/youtube/views/Root.qml", {})
             }
             event.accepted = true
         }
@@ -85,7 +87,9 @@ FocusScope {
         infoDescription: pinCode !== ""
                          ? "On a phone or computer, visit plex.tv/link and enter the 4-character activation code below."
                          : (errorMsg !== "" ? errorMsg : "Requesting a secure device activation code from plex.tv...")
-        footerHint: (errorMsg !== "" ? ((root.hints.select || "[ENTER]") + " Retry   ") : "")
+        footerHint: (errorMsg !== ""
+                     ? ((root.hints.select || "[ENTER]") + " Retry   ")
+                     : ((root.hints.select || "[ENTER]") + " Open YouTube   "))
                     + (root.hints.back || "[ESC]") + " Classic Menu"
 
         Item {
@@ -95,19 +99,16 @@ FocusScope {
             Rectangle {
                 anchors.centerIn: parent
                 width: Math.round(parent.width * 0.72)
-                height: Math.round(parent.height * 0.76)
+                height: Math.round(parent.height * 0.84)
                 radius: Math.max(8, Math.round(height * 0.08))
                 border.width: 2
                 border.color: "#8EB3E2"
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: "#1E4486" }
-                    GradientStop { position: 1.0; color: "#102750" }
-                }
+                color: "#153264"
 
                 Column {
                     anchors.centerIn: parent
                     width: parent.width * 0.88
-                    spacing: Math.round(parent.height * 0.09)
+                    spacing: Math.round(parent.height * 0.055)
 
                     Text {
                         width: parent.width
@@ -130,8 +131,8 @@ FocusScope {
                         Repeater {
                             model: pinAuthRoot.pinCode.length
                             Rectangle {
-                                width: Math.round(shell.bodyH * 0.24)
-                                height: Math.round(shell.bodyH * 0.26)
+                                width: Math.round(shell.bodyH * 0.22)
+                                height: Math.round(shell.bodyH * 0.23)
                                 radius: Math.max(6, Math.round(height * 0.16))
                                 border.width: 2
                                 border.color: ComcastTheme.pillSelRimLight
@@ -191,6 +192,16 @@ FocusScope {
                         font.family: shell.fontBold
                         font.bold: true
                         font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.068))
+                    }
+
+                    ComcastPill {
+                        visible: pinAuthRoot.errorMsg === ""
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.round(parent.width * 0.62)
+                        height: Math.round(shell.bodyH * 0.13)
+                        text: "Watch YouTube"
+                        selected: true
+                        fontPixelSize: Math.max(10, Math.round(height * 0.48))
                     }
                 }
             }

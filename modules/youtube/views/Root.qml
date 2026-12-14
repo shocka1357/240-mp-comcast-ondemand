@@ -4,19 +4,33 @@ FocusScope {
     id: moduleRoot
 
     signal goBack()
+    signal navigateTo(string path, var params, var listState)
 
     property var navParams: ({})
+    property var navListState: ({})
 
     property string moduleId: "com.240mp.youtube"
 
     property var _moduleInfo: appCore ? appCore.get_module_info(moduleId) : ({})
-    property string moduleName: _moduleInfo.name || ""
+    property string moduleName: _moduleInfo.name || "YouTube"
     property string moduleIcon: _moduleInfo.icon || ""
+
+    // Mirror Comcast On Demand chrome preferences so YouTube matches the main hub seamlessly
+    property string headerBranding: "Comcast Classic"
+    property string displayFraming: "4:3 Classic"
+
+    function refreshChromeSettings() {
+        if (!appCore) return
+        var branding = appCore.get_setting("com.240mp.plex", "header_branding")
+        headerBranding = (branding === "Plex Classic") ? "Plex Classic" : "Comcast Classic"
+        var framing = appCore.get_setting("com.240mp.plex", "display_framing")
+        displayFraming = (framing === "16:9 Expanded") ? "16:9 Expanded" : "4:3 Classic"
+    }
 
     property var navStack: []
     property var currentParams: ({})
 
-    function navigateTo(viewPath, params, fromState) {
+    function navigateToView(viewPath, params, fromState) {
         var resolved = Qt.resolvedUrl(viewPath)
         navStack.push({ source: internalLoader.source, params: currentParams, listState: fromState || {} })
         currentParams = params || {}
@@ -46,6 +60,10 @@ FocusScope {
         internalLoader.setSource(prev.source, { "navParams": restored })
     }
 
+    function openShellView(viewPath, params) {
+        moduleRoot.navigateTo(viewPath, params || {}, {})
+    }
+
     Loader {
         id: internalLoader
         anchors.fill: parent
@@ -55,11 +73,23 @@ FocusScope {
         Connections {
             target: internalLoader.item
             ignoreUnknownSignals: true
-            function onNavigateTo(path, params, listState) { moduleRoot.navigateTo(path, params, listState) }
+            function onNavigateTo(path, params, listState) { moduleRoot.navigateToView(path, params, listState) }
             function onGoBack() { moduleRoot.navigateBack() }
             function onUpdateBackListState(state) { moduleRoot.updateBackListState(state) }
+            function onOpenShellView(path, params) { moduleRoot.openShellView(path, params) }
         }
     }
 
-    Component.onCompleted: navigateTo("Items.qml", {})
+    Connections {
+        target: appCore
+        function onModuleSettingChanged(mid, key, value) {
+            if (mid === "com.240mp.plex")
+                moduleRoot.refreshChromeSettings()
+        }
+    }
+
+    Component.onCompleted: {
+        refreshChromeSettings()
+        navigateToView("Items.qml", {})
+    }
 }

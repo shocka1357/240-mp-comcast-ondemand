@@ -10,7 +10,7 @@
       "key": "enabled",
       "label": "Enabled",
       "type": "toggle",
-      "default": "OFF"
+      "default": "ON"
     },
     {
       "key": "playback_resolution",

@@ -136,6 +136,11 @@ FocusScope {
             })
         }
         pills.push({
+            id: "youtube_settings",
+            label: "YouTube Settings",
+            description: "Configure YouTube resolution, resume prompt, autoplay, Shorts filter, and history."
+        })
+        pills.push({
             id: "system_settings",
             label: "System Settings",
             description: "Open 240-MP System Settings (Auto Crop, Video Levels, Screen Saver, Modules)."
@@ -196,6 +201,8 @@ FocusScope {
         } else if (item.id === "skip_credits") {
             skipCredits = nextOptionId(skipOptions, skipCredits)
             appCore.save_setting(moduleId, "skip_credits", skipCredits)
+        } else if (item.id === "youtube_settings") {
+            settingsViewRoot.openShellView("views/ModuleSettings.qml", { moduleId: "com.240mp.youtube" })
         } else if (item.id === "system_settings") {
             settingsViewRoot.openShellView("views/Settings.qml", {})
         } else if (item.id === "remap_controls") {

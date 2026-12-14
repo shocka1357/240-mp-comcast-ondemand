@@ -13,7 +13,7 @@ Item {
     property string infoTitle: ""              // Row 2 warm pale-yellow bold text
     property string infoSubtitle: ""           // Optional compact metadata line (e.g. "PG-13 • 1999 • 2h 16m • HD")
     property string infoDescription: ""        // Rows 3-4 bold white wrapped text
-    property string badgeMode: "on_demand"     // "on_demand" -> ON DEMAND | "tv_guide" -> TV GUIDE
+    property string badgeMode: "on_demand"     // "on_demand" -> ON DEMAND | "tv_guide" -> TV GUIDE | "youtube" -> YOU TUBE
     property string pipImageUrl: ""
     property string pipCaptionTitle: ""
     property string pipCaptionSubtitle: ""
@@ -220,21 +220,25 @@ Item {
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: shellRoot.badgeMode === "tv_guide" ? "TV" : "ON"
+                            text: shellRoot.badgeMode === "tv_guide" ? "TV"
+                                  : (shellRoot.badgeMode === "youtube" ? "YOU" : "ON")
                             color: "#FFFFFF"
                             font.family: shellRoot.fontBold
                             font.bold: true
-                            font.pixelSize: Math.max(10, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.52 : 0.46)))
+                            font.pixelSize: Math.max(10, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.52
+                                                                                      : (shellRoot.badgeMode === "youtube" ? 0.42 : 0.46))))
                         }
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: shellRoot.badgeMode === "tv_guide" ? "GUIDE" : "DEMAND"
+                            text: shellRoot.badgeMode === "tv_guide" ? "GUIDE"
+                                  : (shellRoot.badgeMode === "youtube" ? "TUBE" : "DEMAND")
                             color: "#FFFFFF"
                             font.family: shellRoot.fontNarrow
                             font.bold: true
-                            font.pixelSize: Math.max(8, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.34 : 0.29)))
-                            font.letterSpacing: shellRoot.badgeMode === "tv_guide" ? 0.4 : 0.2
+                            font.pixelSize: Math.max(8, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.34
+                                                                                     : (shellRoot.badgeMode === "youtube" ? 0.36 : 0.29))))
+                            font.letterSpacing: shellRoot.badgeMode === "on_demand" ? 0.2 : 0.4
                         }
                     }
                 }
@@ -330,6 +334,15 @@ Item {
                                 ctx.moveTo(w * 0.70, h * 0.18); ctx.lineTo(w * 0.70, h * 0.82)
                                 ctx.moveTo(w * 0.14, h * 0.50); ctx.lineTo(w * 0.86, h * 0.50)
                                 ctx.stroke()
+                            } else if (name === "youtube") {
+                                // Rounded screen + play triangle
+                                ctx.strokeRect(w * 0.10, h * 0.20, w * 0.80, h * 0.60)
+                                ctx.beginPath()
+                                ctx.moveTo(w * 0.41, h * 0.34)
+                                ctx.lineTo(w * 0.66, h * 0.50)
+                                ctx.lineTo(w * 0.41, h * 0.66)
+                                ctx.closePath()
+                                ctx.fill()
                             } else if (name === "tv" || name === "guide") {
                                 ctx.strokeRect(w * 0.12, h * 0.24, w * 0.76, h * 0.56)
                                 ctx.beginPath()

@@ -30,6 +30,7 @@ FocusScope {
     readonly property var currentBarker: featuredPool.length > 0
                                          ? featuredPool[barkerIndex % featuredPool.length] : null
     readonly property var focusedPill: pillGrid.currentItem
+    readonly property int currentPillIndex: pillGrid.currentIndex
 
     function buildHubPills(libs) {
         var movieLib = null
@@ -96,32 +97,24 @@ FocusScope {
             description: "Explore curated movie franchises, box sets, and Plex collections."
         })
         pills.push({
-            id: "recently_added",
-            label: "Recently Added",
-            description: "Discover the newest movies and TV episodes added to your Plex server."
+            id: "youtube",
+            label: "YouTube",
+            description: "Watch YouTube subscriptions, channels, playlists, Watch Later, and history."
         })
 
-        var usedStudiosSlot9 = false
+        var usedRecentlyAddedSlot9 = false
         if (hasLiveTv) {
             pills.push({
                 id: "live_tv",
                 label: "Live TV",
                 description: "Tune live channels from your Plex DVR in the classic TV Guide."
             })
-        } else if (extraLibs.length > 0) {
-            var primaryExtra = extraLibs.shift()
-            pills.push({
-                id: "extra_lib",
-                label: primaryExtra.title,
-                library: primaryExtra,
-                description: "Browse all titles, folders, and categories in " + primaryExtra.title + "."
-            })
         } else {
-            usedStudiosSlot9 = true
+            usedRecentlyAddedSlot9 = true
             pills.push({
-                id: "studios",
-                label: "Networks & Studios",
-                description: "Browse programs grouped by television network and film studio."
+                id: "recently_added",
+                label: "Recently Added",
+                description: "Discover the newest movies and TV episodes added to your Plex server."
             })
         }
 
@@ -132,6 +125,13 @@ FocusScope {
         })
 
         // Page 2 ("More ▼ Choices"): Additional Plex libraries + browse hubs + system options
+        if (!usedRecentlyAddedSlot9) {
+            pills.push({
+                id: "recently_added",
+                label: "Recently Added",
+                description: "Discover the newest movies and TV episodes added to your Plex server."
+            })
+        }
         for (var e = 0; e < extraLibs.length; e++) {
             pills.push({
                 id: "extra_lib",
@@ -150,13 +150,11 @@ FocusScope {
             label: "Playlists",
             description: "Play or shuffle your custom Plex video playlists."
         })
-        if (!usedStudiosSlot9) {
-            pills.push({
-                id: "studios",
-                label: "Networks & Studios",
-                description: "Browse programs grouped by television network and film studio."
-            })
-        }
+        pills.push({
+            id: "studios",
+            label: "Networks & Studios",
+            description: "Browse programs grouped by television network and film studio."
+        })
         pills.push({
             id: "switch_profile",
             label: "Switch Profile",
@@ -235,6 +233,8 @@ FocusScope {
                 libraryName: "Collections",
                 sectionIcon: "folder"
             }, state)
+        } else if (item.id === "youtube") {
+            hubRoot.openShellView("modules/youtube/views/Root.qml", {})
         } else if (item.id === "recently_added") {
             hubRoot.navigateTo("Items.qml", {
                 listType: "recently_added",

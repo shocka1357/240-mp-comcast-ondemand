@@ -1,8 +1,8 @@
 import QtQuick
-import Components
+import "../../plex/components"
 
-// Alphabetical channel list with the A–Z letter-nav panel
-// (pattern from modules/plex/views/Items.qml).
+// Comcast On Demand YouTube Channels directory with A–Z quick-jump sidebar
+// and live latest-video PiP preview.
 FocusScope {
     id: channelsRoot
 
@@ -18,6 +18,10 @@ FocusScope {
 
     property bool letterNavActive: false
     property var letterIndex: []
+
+    readonly property var focusedChannel: (!letterNavActive && itemList.currentIndex >= 0 && itemList.currentIndex < items.length)
+                                          ? items[itemList.currentIndex]
+                                          : (itemList.currentIndex >= 0 && itemList.currentIndex < items.length ? items[itemList.currentIndex] : null)
 
     function sortKey(title) {
         var t = (title || "").toLowerCase()
@@ -47,6 +51,18 @@ FocusScope {
         return result
     }
 
+    function syncLetterToItem() {
+        if (letterIndex.length === 0 || items.length === 0) return
+        var curLetter = sortKey((items[itemList.currentIndex] && items[itemList.currentIndex].title) || "")
+        for (var i = 0; i < letterIndex.length; i++) {
+            if (letterIndex[i].letter === curLetter) {
+                letterList.currentIndex = i
+                letterList.positionViewAtIndex(i, ListView.Contain)
+                break
+            }
+        }
+    }
+
     Component.onCompleted: {
         isLoading = true
         errorMessage = ""
@@ -58,12 +74,13 @@ FocusScope {
 
         function onChannelsLoaded(channels) {
             channelsRoot.isLoading = false
-            channelsRoot.items = channels
-            channelsRoot.letterIndex = channelsRoot.buildLetterIndex(channels)
-            if (channels.length > 0) {
+            channelsRoot.items = channels || []
+            channelsRoot.letterIndex = channelsRoot.buildLetterIndex(channelsRoot.items)
+            if (channelsRoot.items.length > 0) {
                 var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                itemList.currentIndex = Math.min(restore, channels.length - 1)
+                itemList.currentIndex = Math.max(0, Math.min(restore, channelsRoot.items.length - 1))
                 itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+                channelsRoot.syncLetterToItem()
             }
         }
 
@@ -76,266 +93,252 @@ FocusScope {
     focus: true
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-            goBack()
+            if (letterNavActive) {
+                letterNavActive = false
+            } else {
+                goBack()
+            }
             event.accepted = true
+            return
         }
-    }
 
-    // ---
-    // UI
-    // ---
-
-    AppBar {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125 //60
-        anchors.leftMargin: root.sw * 0.125 //80
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-        subtitle: "Channels"
-    }
-
-    // Loading / empty / error states
-    Text {
-        visible: isLoading
-        text: "LOADING..."
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage !== ""
-        text: errorMessage
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignHCenter
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage === "" && items.length === 0
-        text: "NO CHANNELS FOUND"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-
-    // Channel list
-    ListView {
-        id: itemList
-        model: items
-        opacity: letterNavActive ? 0.3 : 1
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25 //120
-        anchors.leftMargin: root.sw * 0.115625 //74
-        width: root.sw * 0.671875 //430
-        height: root.sh * 0.525 //252
-        clip: true
-        focus: true
-
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) {
-                currentIndex--
-                var curLetter = sortKey((items[itemList.currentIndex] && items[itemList.currentIndex].title) || "")
-                for (var i = 0; i < letterIndex.length; i++) {
-                    if (letterIndex[i].letter === curLetter) { letterList.currentIndex = i; break }
-                }
+        if (letterNavActive) {
+            if (event.key === Qt.Key_Up && letterIndex.length > 0) {
+                letterList.currentIndex = (letterList.currentIndex - 1 + letterIndex.length) % letterIndex.length
                 letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
-            }
-            else {
-                currentIndex = count - 1
-                itemList.positionViewAtIndex(currentIndex, ListView.Contain)
-                letterList.currentIndex = letterIndex.length - 1
+                itemList.currentIndex = letterIndex[letterList.currentIndex].firstIndex
+                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Down && letterIndex.length > 0) {
+                letterList.currentIndex = (letterList.currentIndex + 1) % letterIndex.length
                 letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
+                itemList.currentIndex = letterIndex[letterList.currentIndex].firstIndex
+                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                letterNavActive = false
+                event.accepted = true
             }
+            return
         }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) {
-                currentIndex++
-                var curLetter = sortKey((items[itemList.currentIndex] && items[itemList.currentIndex].title) || "")
-                for (var i = 0; i < letterIndex.length; i++) {
-                    if (letterIndex[i].letter === curLetter) { letterList.currentIndex = i; break }
-                }
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
-            }
-            else {
-                currentIndex = 0
-                itemList.positionViewAtIndex(currentIndex, ListView.Contain)
-                letterList.currentIndex = 0
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Contain)
-            }
-        }
-        Keys.onReturnPressed: {
+
+        if (event.key === Qt.Key_Up) {
+            if (items.length === 0) return
+            itemList.currentIndex = itemList.currentIndex > 0 ? itemList.currentIndex - 1 : items.length - 1
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Down) {
+            if (items.length === 0) return
+            itemList.currentIndex = itemList.currentIndex < items.length - 1 ? itemList.currentIndex + 1 : 0
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageDown && items.length > 0) {
+            itemList.currentIndex = Math.min(items.length - 1, itemList.currentIndex + 6)
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageUp && items.length > 0) {
+            itemList.currentIndex = Math.max(0, itemList.currentIndex - 6)
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            syncLetterToItem()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Right && letterIndex.length > 0) {
+            syncLetterToItem()
+            letterNavActive = true
+            event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             var item = items[itemList.currentIndex]
-            if (!item)
-                return
+            if (!item) return
             channelsRoot.navigateTo("Subscriptions.qml", {
                 mode: "channel",
                 channelId: item.channelId,
                 channelName: item.title
             }, { currentIndex: itemList.currentIndex })
-        }
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                channelsRoot.goBack()
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right && letterIndex.length > 0) {
-                var curLetter = sortKey((items[itemList.currentIndex] && items[itemList.currentIndex].title) || "")
-                for (var i = 0; i < letterIndex.length; i++) {
-                    if (letterIndex[i].letter === curLetter) { letterList.currentIndex = i; break }
-                }
-                letterNavActive = true
-                letterList.forceActiveFocus()
-                event.accepted = true
-            }
-        }
-
-        delegate: Item {
-            width: itemList.width
-            height: root.sh * 0.0583333 //28
-
-            Item {
-                id: textClip
-                width: Math.min(rowText.implicitWidth, itemList.width)
-                height: parent.height
-                clip: true
-
-                Rectangle {
-                    color: root.accentColor
-                    anchors.fill: rowText
-                    visible: itemList.currentIndex === index && !letterNavActive
-                }
-
-                Text {
-                    id: rowText
-                    text: modelData.title || ""
-                    color: (itemList.currentIndex === index && !letterNavActive)
-                       ? root.surfaceColor : root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 0
-                    topPadding: root.sh * 0.0041667 //2
-                    leftPadding: root.sw * 0.009375 //6
-                    rightPadding: root.sw * 0.009375 //6
-                    bottomPadding: root.sh * 0.00625 //3
-                    font.pixelSize: root.sh * 0.05 //24
-                }
-
-                SequentialAnimation {
-                    running: (itemList.currentIndex === index) &&
-                             (rowText.implicitWidth > textClip.width)
-                    loops: Animation.Infinite
-                    onRunningChanged: if (!running) rowText.x = 0
-                    PauseAnimation { duration: 1500 }
-                    NumberAnimation {
-                        target: rowText; property: "x"
-                        to: textClip.width - rowText.implicitWidth
-                        duration: Math.abs(to) * 20
-                    }
-                    PauseAnimation { duration: 2000 }
-                    PropertyAction { target: rowText; property: "x"; value: 0 }
-                }
-            }
+            event.accepted = true
         }
     }
 
-    // Letter navigation panel
-    ListView {
-        id: letterList
-        model: letterIndex
-        visible: letterIndex.length > 0
-        opacity: letterNavActive ? 1.0 : 0.3
-        anchors.left: itemList.right
-        anchors.leftMargin: root.sw * 0.0375 //24
-        anchors.top: itemList.top
-        width: root.sw * 0.0328125 //21
-        height: itemList.height
-        clip: true
-        focus: false
+    ComcastShell {
+        id: shell
+        anchors.fill: parent
+        badgeMode: "youtube"
+        sectionTitle: "Channels"
+        sectionIcon: "youtube"
+        infoTitle: focusedChannel ? (focusedChannel.title || "") : (isLoading ? "Loading..." : "YouTube Channels")
+        infoSubtitle: focusedChannel && focusedChannel.videoCount > 0
+                      ? (focusedChannel.videoCount + (focusedChannel.videoCount === 1 ? " Recent Video" : " Recent Videos"))
+                      : ""
+        infoDescription: {
+            if (focusedChannel && focusedChannel.latestTitle)
+                return "Latest: " + focusedChannel.latestTitle
+            if (focusedChannel)
+                return "Select to browse recent uploads from " + focusedChannel.title + "."
+            if (errorMessage !== "") return errorMessage
+            if (isLoading) return "Loading subscribed YouTube channels..."
+            return "No channels found."
+        }
+        pipImageUrl: focusedChannel ? (focusedChannel.thumbUrl || "") : ""
+        footerHint: (root.hints.select || "[ENTER]") + " Open   "
+                    + (root.hints.navigate || "[ARROWS]") + " Move   "
+                    + (letterIndex.length > 0 ? ((root.hints.browse || "[\u25C4\u25BA]") + " A\u2013Z   ") : "")
+                    + (root.hints.back || "[ESC]") + " Back"
+        footerRightText: items.length > 0
+                         ? ("Channel " + (itemList.currentIndex + 1) + " of " + items.length)
+                         : ""
 
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) {
-                currentIndex--
-            }
-            else {
-                currentIndex = count - 1
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Beginning)
-            }
-            itemList.currentIndex = letterIndex[currentIndex].firstIndex
-            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
-        }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) {
-                currentIndex++
-            }
-            else {
-                currentIndex = 0
-                letterList.positionViewAtIndex(letterList.currentIndex, ListView.Beginning)
-            }
-            itemList.currentIndex = letterIndex[currentIndex].firstIndex
-            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
-        }
-        Keys.onReturnPressed: {
-            letterNavActive = false
-            itemList.forceActiveFocus()
-        }
-        Keys.onLeftPressed: {
-            letterNavActive = false
-            itemList.forceActiveFocus()
-        }
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                letterNavActive = false
-                itemList.forceActiveFocus()
-                event.accepted = true
-            }
-        }
-
-        delegate: Item {
-            width: letterList.width
-            height: root.sh * 0.04375 //21
-
-            Rectangle {
-                color: root.accentColor
-                anchors.fill: parent
-                visible: letterList.currentIndex === index && letterNavActive
-            }
+        Item {
+            anchors.fill: parent
 
             Text {
-                text: modelData.letter
-                color: (letterList.currentIndex === index && letterNavActive)
-                       ? root.surfaceColor : root.primaryColor
-                font.family: root.globalFont
-                font.capitalization: Font.AllUppercase
-                font.pixelSize: root.sh * 0.0354167 //17
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.right: parent.right
-                rightPadding: root.sw * 0.009375 //6
-                topPadding: root.sh * 0.0041667 //2
-                bottomPadding: root.sh * 0.00625 //3
+                visible: channelsRoot.isLoading || channelsRoot.errorMessage !== "" || channelsRoot.items.length === 0
+                anchors.centerIn: parent
+                width: parent.width * 0.78
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: channelsRoot.isLoading ? "Loading YouTube channels..."
+                      : (channelsRoot.errorMessage !== "" ? channelsRoot.errorMessage : "No channels found.")
+                color: ComcastTheme.textMuted
+                font.family: shell.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(12, Math.round(parent.height * 0.082))
+                style: Text.Raised
+                styleColor: ComcastTheme.textShadow
+            }
+
+            readonly property real listTopY: Math.round(parent.height * 0.036)
+            readonly property real bottomReserve: Math.round(parent.height * 0.115)
+            readonly property real letterSidebarW: channelsRoot.letterIndex.length > 0
+                                                   ? Math.round(parent.width * 0.056) : 0
+
+            Rectangle {
+                visible: !channelsRoot.isLoading && channelsRoot.items.length > 0
+                x: shell.contentMarginX
+                y: parent.listTopY
+                width: parent.width - shell.contentMarginX * 2 - (parent.letterSidebarW > 0 ? parent.letterSidebarW + Math.round(parent.width * 0.014) : 0)
+                height: parent.height - parent.listTopY - parent.bottomReserve
+                radius: Math.max(3, Math.round(shell.stageH * 0.008))
+                color: "#0F2652"
+                border.width: 1
+                border.color: "#436AA5"
+                clip: true
+
+                ListView {
+                    id: itemList
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    model: channelsRoot.items
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    readonly property real rowH: Math.max(24, Math.floor(height / 6))
+
+                    delegate: ComcastListRow {
+                        width: itemList.width
+                        height: itemList.rowH
+                        rowIndex: index
+                        title: modelData.title || ""
+                        rightText: modelData.videoCount > 0
+                                   ? (modelData.videoCount + (modelData.videoCount === 1 ? " Video" : " Videos"))
+                                   : ""
+                        selected: !channelsRoot.letterNavActive && itemList.currentIndex === index
+                    }
+                }
+            }
+
+            // A-Z Quick-Jump Sidebar
+            Rectangle {
+                visible: !channelsRoot.isLoading && channelsRoot.letterIndex.length > 0
+                x: parent.width - shell.contentMarginX - parent.letterSidebarW
+                y: parent.listTopY
+                width: parent.letterSidebarW
+                height: parent.height - parent.listTopY - parent.bottomReserve
+                radius: Math.max(3, Math.round(shell.stageH * 0.008))
+                color: channelsRoot.letterNavActive ? "#1D4282" : "#0F2652"
+                border.width: 1
+                border.color: channelsRoot.letterNavActive ? ComcastTheme.textYellow : "#436AA5"
+                clip: true
+
+                ListView {
+                    id: letterList
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    model: channelsRoot.letterIndex
+                    clip: true
+
+                    delegate: Item {
+                        width: letterList.width
+                        height: Math.max(16, Math.floor(letterList.height / Math.min(10, Math.max(1, channelsRoot.letterIndex.length))))
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 2
+                            color: ComcastTheme.pillFillYellow
+                            visible: letterList.currentIndex === index && channelsRoot.letterNavActive
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.letter
+                            color: (letterList.currentIndex === index && channelsRoot.letterNavActive)
+                                   ? ComcastTheme.textSelectedDark
+                                   : (letterList.currentIndex === index ? ComcastTheme.textYellow : ComcastTheme.textWhite)
+                            font.family: shell.fontBold
+                            font.bold: true
+                            font.pixelSize: Math.max(9, Math.round(height * 0.62))
+                        }
+                    }
+                }
+            }
+
+            // Bottom "More ▼ Choices" scroll indicator
+            Row {
+                visible: !channelsRoot.isLoading && channelsRoot.items.length > 6
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Math.round(parent.height * 0.024)
+                spacing: Math.round(parent.width * 0.012)
+
+                Text {
+                    visible: !itemList.atYBeginning
+                    text: "\u25B2"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(shell.bodyH * 0.064))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    text: "More"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.072))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    visible: !itemList.atYEnd
+                    text: "\u25BC"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(shell.bodyH * 0.064))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    text: "Choices"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.072))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
             }
         }
-    }
-
-    // Footer
-    Text {
-        id: footer
-        text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.browse + ":BROWSE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
     }
 }

@@ -10,6 +10,7 @@ FocusScope {
     signal navigateTo(string path, var params, var listState)
 
     property var navParams: ({})
+    property var navListState: ({})
 
     // The module's manifest id — the single place it appears in this module's QML.
     property string moduleId: "com.240mp.plex"
@@ -114,8 +115,8 @@ FocusScope {
         internalLoader.setSource(prev.source, { "navParams": restored })
     }
 
-    function openShellView(viewPath, params) {
-        moduleRoot.navigateTo(viewPath, params || {}, {})
+    function openShellView(viewPath, params, returnState) {
+        moduleRoot.navigateTo(viewPath, params || {}, returnState || {})
     }
 
     Loader {
@@ -131,7 +132,17 @@ FocusScope {
             function onReplaceWith(path, params) { moduleRoot.replaceWith(path, params) }
             function onGoBack() { moduleRoot.navigateBack() }
             function onUpdateBackItem(item) { moduleRoot.updateBackItem(item) }
-            function onOpenShellView(path, params) { moduleRoot.openShellView(path, params) }
+            function onOpenShellView(path, params) {
+                var returnState = {}
+                if (internalLoader.source.toString().indexOf("Libraries.qml") >= 0) {
+                    returnState = {
+                        returnToHub: true,
+                        hubIndex: (internalLoader.item && internalLoader.item.currentPillIndex !== undefined)
+                                  ? internalLoader.item.currentPillIndex : 0
+                    }
+                }
+                moduleRoot.openShellView(path, params, returnState)
+            }
         }
     }
 
@@ -184,12 +195,18 @@ FocusScope {
         if (state === "authed" && pendingPin !== "") {
             navigateToView("ProfilePin.qml", { userId: pendingPin, reauth: true })
         } else if (state === "authed") {
-            var autoSignIn = appCore.get_setting(moduleId, "auto_sign_in")
-            if (autoSignIn !== true && autoSignIn !== "ON") {
-                plexBackend.load_users_from_cache()
-                navigateToView("UserSelect.qml", { reauth: true })
+            if (navListState && navListState.returnToHub) {
+                navigateToView("Libraries.qml", {
+                    navListState: { currentIndex: navListState.hubIndex || 0 }
+                })
             } else {
-                navigateToView("Libraries.qml", {})
+                var autoSignIn = appCore.get_setting(moduleId, "auto_sign_in")
+                if (autoSignIn !== true && autoSignIn !== "ON") {
+                    plexBackend.load_users_from_cache()
+                    navigateToView("UserSelect.qml", { reauth: true })
+                } else {
+                    navigateToView("Libraries.qml", {})
+                }
             }
         } else if (state === "needs_user") {
             plexBackend.load_users_from_cache()
