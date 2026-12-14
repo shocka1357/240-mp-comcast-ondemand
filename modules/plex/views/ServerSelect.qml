@@ -1,32 +1,48 @@
 import QtQuick
-import Components
+import "../components"
 
+// Comcast On Demand Plex Server selector.
 FocusScope {
     id: serverSelectRoot
 
     property var navParams: ({})
 
-    signal navigateTo(string path, var params)
+    signal navigateTo(string path, var params, var listState)
     signal goBack()
 
     property var servers: navParams.servers || []
-    // When opened from the main menu (Libraries) as a quick switch rather than as
-    // part of the initial auth flow, return to the menu on success instead of
-    // pushing a fresh Libraries onto the stack.
     property bool switching: navParams.switching === true
+    property string activeServerName: ""
+
+    readonly property var serverPills: {
+        var list = []
+        for (var i = 0; i < servers.length; i++) {
+            var s = servers[i]
+            var isCurrent = (s.name === activeServerName)
+            list.push({
+                label: s.name || "Plex Server",
+                value: isCurrent ? "ACTIVE" : (s.local ? "LAN" : (s.relay ? "RELAY" : "")),
+                server: s,
+                description: isCurrent
+                             ? ("Currently connected to " + (s.name || "this Plex Media Server") + ".")
+                             : ("Switch your On Demand catalog to " + (s.name || "this Plex Media Server") + ".")
+            })
+        }
+        return list
+    }
 
     Connections {
         target: plexBackend
 
         function onServersLoaded(loadedServers) {
-            serverSelectRoot.servers = loadedServers
+            serverSelectRoot.servers = loadedServers || []
         }
 
         function onAuthSuccess() {
             if (serverSelectRoot.switching) {
                 serverSelectRoot.goBack()
             } else {
-                serverSelectRoot.navigateTo("Libraries.qml", {})
+                serverSelectRoot.navigateTo("Libraries.qml", {}, {})
             }
         }
 
@@ -36,120 +52,41 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        if (servers.length === 0) return
-        // Pre-highlight the currently active server when switching.
-        var activeName = plexBackend.get_active_server_name()
-        serverList.currentIndex = 0
+        activeServerName = plexBackend.get_active_server_name()
         for (var i = 0; i < servers.length; i++) {
-            if (servers[i].name === activeName) { serverList.currentIndex = i; break }
+            if (servers[i].name === activeServerName) {
+                pillGrid.currentIndex = i
+                break
+            }
         }
     }
 
     focus: true
     Keys.onPressed: function(event) {
+        if (pillGrid.handleKey(event)) return
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
             goBack()
             event.accepted = true
         }
     }
 
-    // ---
-    // UI
-    // ---
+    readonly property var focusedPill: pillGrid.currentItem
 
-    // Header
-    AppBar {
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-        subtitle: "Select Server"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125 //60
-        anchors.leftMargin: root.sw * 0.125 //80
-    }
+    ComcastShell {
+        anchors.fill: parent
+        sectionTitle: "Select Server"
+        sectionIcon: "settings"
+        infoTitle: focusedPill ? focusedPill.label : "Plex Media Servers"
+        infoDescription: focusedPill ? focusedPill.description : "Choose a Plex Media Server to browse On Demand."
+        footerRightText: servers.length + (servers.length === 1 ? " Server" : " Servers")
 
-    // Body
-    ListView {
-        id: serverList
-        model: servers
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25 //120
-        anchors.leftMargin: root.sw * 0.115625 //74
-        width: root.sw * 0.76875 //492
-        height: root.sh * 0.525 //252
-        clip: true
-        focus: true
-
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) currentIndex--
-            else currentIndex = count - 1
-            serverList.positionViewAtIndex(serverList.currentIndex, ListView.Contain)
-        }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) currentIndex++
-            else currentIndex = 0
-            serverList.positionViewAtIndex(serverList.currentIndex, ListView.Contain)
-        }
-
-        Keys.onReturnPressed: {
-            var server = servers[currentIndex]
-            if (server) plexBackend.select_server(server.machineId)
-        }
-
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                serverSelectRoot.goBack()
-                event.accepted = true
+        ComcastPillGrid {
+            id: pillGrid
+            anchors.fill: parent
+            items: serverSelectRoot.serverPills
+            onItemActivated: function(item) {
+                if (item && item.server) plexBackend.select_server(item.server.machineId)
             }
         }
-
-        delegate: Item {
-            width: serverList.width
-            height: root.sh * 0.0583333 //28
-
-            Item {
-                id: textClip
-                width: Math.min(rowText.implicitWidth, serverList.width)
-                height: parent.height
-                clip: true
-
-                Rectangle {
-                    color: root.accentColor
-                    anchors.fill: rowText
-                    visible: serverList.currentIndex === index
-                }
-
-                Text {
-                    id: rowText
-                    text: modelData.name || ""
-                    color: serverList.currentIndex === index ? root.surfaceColor : root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 0
-                    topPadding: root.sh * 0.0041667 //2
-                    leftPadding: root.sw * 0.009375 //6
-                    rightPadding: root.sw * 0.009375 //6
-                    bottomPadding: root.sh * 0.00625 //3
-                    font.pixelSize: root.sh * 0.05 //24
-                }
-            }
-        }
-    }
-
-    // Footer
-    Text {
-        id: footer
-        text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
     }
 }

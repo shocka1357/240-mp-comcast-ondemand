@@ -1,4 +1,5 @@
 import QtQuick
+import "../../plex/components"
 
 FocusScope {
     id: playerRoot
@@ -15,24 +16,12 @@ FocusScope {
     property string videoId:  item.videoId || ""
     property var    playlistItems: navParams.playlistItems || []
     property int    playlistIndex: navParams.playlistIndex === undefined ? -1 : navParams.playlistIndex
-    // Rows the list prepends ahead of its items (PLAY ALL / SHUFFLE). playlistIndex
-    // indexes items; the BACK list state is a row index, so it needs the offset.
     property int    backRowOffset: navParams.backRowOffset || 0
 
-    // Queue mode (PLAY ALL / SHUFFLE): entered with the list's already-loaded,
-    // already-filtered videos instead of a single item. The whole queue goes to
-    // mpv as one playlist so it advances on its own, and `item` is re-pointed at
-    // each entry as mpv moves through it, which keeps the history code below
-    // working unchanged.
     property bool   queueMode: (navParams.queueItems || []).length > 0
     property var    queue:     []
     property int    queuePos:  0
-    // Queue index of mpv's playlist entry 0 for the current launch. A retry
-    // relaunches from queuePos, so mpv's playlist-pos is relative to this.
     property int    queueBase: 0
-    // Set once mpv advances within a launch: MpvController's final position and
-    // duration are not reset per entry, so from then on they may describe the
-    // previous video and must not be banked against the current one.
     property bool   finalsStale: false
 
     property bool   overlayVisible:   false
@@ -41,22 +30,19 @@ FocusScope {
     property int    choiceIndex:      0
     property string errorMessage:     ""
     property var    ytdlArgs:         []
-    property int    lastStartMs:      0   // what the last attempt started from, for retry
+    property int    lastStartMs:      0
 
-    // Track last non-null values during playback for robust save on exit
     property int    lastKnownPositionMs: 0
     property int    lastKnownDurationMs: 0
+
+    readonly property string fontBold: (typeof root !== "undefined" && root.comcastFontBold)
+                                       ? root.comcastFontBold : "Liberation Sans"
 
     focus: true
 
     function doPlay(startMs) {
         overlayVisible = false
         lastStartMs = startMs
-        // The rest of the queue rides along as per-video URLs (extraUrls), from
-        // the current entry on — so a retry mid-queue resumes where it failed
-        // rather than replaying from the top. Deliberately NOT the playlist URL
-        // with --shuffle: mpv expands that through yt-dlp up front, which took
-        // over 3 minutes on the Pi. Per-video URLs are resolved lazily instead.
         var rest = []
         finalsStale = false
         if (queueMode) {
@@ -75,9 +61,6 @@ FocusScope {
         return a
     }
 
-    // Record how far a video got. Watched to ~the end => kept in history at pos 0
-    // (listed under History, never prompts resume); past 5s => a resume point;
-    // anything shorter (a quick skip) leaves any earlier saved position alone.
     function bankProgress(it, pos, dur) {
         if (!it || !it.videoId)
             return
@@ -87,9 +70,6 @@ FocusScope {
             youtubeBackend.savePosition(it.videoId, pos, it.title || "", it.channelName || "")
     }
 
-    // Starting mpv runs synchronously and, on the Pi, immediately switches VT
-    // (suspending Qt's render thread) before the LOADING frame can paint. Defer
-    // the launch one tick so the loading indicator is rendered first.
     Timer {
         id: startTimer
         interval: 50
@@ -183,12 +163,6 @@ FocusScope {
             if (ms > 0) playerRoot.lastKnownDurationMs = ms
         }
 
-        // mpv moved to another queue entry — played through, or NEXT/PREV from
-        // the OSC. Its playlist is queue[queueBase..] in order. Bank the outgoing
-        // video by how far it actually got (a skip must not overwrite an earlier
-        // resume point) and re-point `item` before the counters reset.
-        // pos < 0 is mpv running off the end of its playlist; the last entry is
-        // banked by onPlaybackEnded instead.
         function onPlaylistPosChanged(pos) {
             if (!playerRoot.queueMode || pos < 0)
                 return
@@ -205,10 +179,8 @@ FocusScope {
         }
 
         function onPlaybackEnded(finalPositionMs, finalDurationMs, reason) {
-            // yt-dlp missing/outdated or an unplayable stream surfaces as mpv exit
-            // code 2 before any position event — show the error instead of leaving.
             if (reason === "failed" && !playbackStarted) {
-                playerRoot.errorMessage = "PLAYBACK FAILED\n\nPLEASE CHECK THAT YT-DLP IS INSTALLED AND UP TO DATE"
+                playerRoot.errorMessage = "Playback failed. Please check your network connection and make sure yt-dlp is installed and up to date."
                 return
             }
             var pos = lastKnownPositionMs || (finalsStale ? 0 : finalPositionMs)
@@ -230,8 +202,6 @@ FocusScope {
             queue    = navParams.shuffle ? shuffled(navParams.queueItems) : navParams.queueItems.slice()
             queuePos = 0
             item     = queue[0]
-            // A queue always starts fresh — a saved position belongs to one video,
-            // which says nothing about where a whole-playlist run should begin.
             play(0)
             return
         }
@@ -254,112 +224,156 @@ FocusScope {
         }
     }
 
+    // Black backing behind mpv playback + Comcast-styled loading / error state
     Rectangle {
         anchors.fill: parent
         color: "black"
 
-        // Shown while mpv launches and buffers the stream (before its window
-        // takes over). Hidden once the first position update arrives, or while
-        // the resume prompt is up.
-        Text {
-            text: "LOADING..."
-            color: "white"
-            font.family: root.globalFont
-            anchors.centerIn: parent
-            font.pixelSize: root.sh * 0.05 //24
-            visible: !overlayVisible && !playbackStarted && errorMessage === ""
-        }
-
         Column {
             anchors.centerIn: parent
-            spacing: root.sh * 0.05 //24
-            visible: errorMessage !== ""
+            spacing: Math.round(root.sh * 0.025)
+            visible: !overlayVisible && !playbackStarted && errorMessage === ""
 
             Text {
-                text: errorMessage
-                color: "white"
-                font.family: root.globalFont
-                width: root.sw * 0.5625 //360
-                wrapMode: Text.WordWrap
-                horizontalAlignment: Text.AlignHCenter
                 anchors.horizontalCenter: parent.horizontalCenter
-                font.pixelSize: root.sh * 0.0375 //18
+                text: "Tuning YouTube..."
+                color: ComcastTheme.textYellow
+                font.family: playerRoot.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(14, Math.round(root.sh * 0.048))
             }
             Text {
-                text: root.hints.back + ":BACK " + root.hints.select + ":RETRY"
-                color: "#919191"
-                font.family: root.globalFont
+                visible: (playerRoot.item.title || "") !== ""
                 anchors.horizontalCenter: parent.horizontalCenter
-                font.pixelSize: root.sh * 0.0333333 //16
+                width: Math.round(root.sw * 0.72)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: playerRoot.item.title || ""
+                color: ComcastTheme.textWhite
+                font.family: playerRoot.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(11, Math.round(root.sh * 0.032))
+            }
+        }
+
+        Rectangle {
+            visible: errorMessage !== ""
+            anchors.centerIn: parent
+            width: Math.round(Math.min(root.sw, root.sh * 4 / 3) * 0.76)
+            height: Math.round(root.sh * 0.44)
+            radius: Math.max(8, Math.round(root.sh * 0.02))
+            color: ComcastTheme.bodyTop
+            border.width: 2
+            border.color: ComcastTheme.pillRimTop
+
+            Column {
+                anchors.centerIn: parent
+                width: parent.width * 0.86
+                spacing: Math.round(root.sh * 0.032)
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "YouTube Playback Error"
+                    color: ComcastTheme.textYellow
+                    font.family: playerRoot.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(13, Math.round(root.sh * 0.042))
+                }
+                Text {
+                    text: errorMessage
+                    color: ComcastTheme.textWhite
+                    font.family: playerRoot.fontBold
+                    font.bold: true
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                    font.pixelSize: Math.max(11, Math.round(root.sh * 0.032))
+                }
+                Text {
+                    text: (root.hints.select || "[ENTER]") + " Retry   " + (root.hints.back || "[ESC]") + " Back"
+                    color: ComcastTheme.textMuted
+                    font.family: playerRoot.fontBold
+                    font.bold: true
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    font.pixelSize: Math.max(10, Math.round(root.sh * 0.028))
+                }
             }
         }
     }
 
+    // Comcast-styled Resume Playback prompt
     Rectangle {
         anchors.fill: parent
-        color: root.surfaceColor
+        color: ComcastTheme.bodyTop
         visible: overlayVisible
 
         Rectangle {
-            id: dialogRect
-            color: root.surfaceColor
             anchors.centerIn: parent
-            width: root.sw * 0.76875
-            height: root.sh * 0.2833333
+            width: Math.round(Math.min(root.sw, root.sh * 4 / 3) * 0.74)
+            height: Math.round(root.sh * 0.48)
+            radius: Math.max(8, Math.round(root.sh * 0.02))
+            color: "#15305E"
+            border.width: 2
+            border.color: ComcastTheme.pillRimTop
 
             Column {
-                id: dialogColumn
-                anchors.fill: parent
-                spacing: root.sh * 0.05
+                anchors.centerIn: parent
+                width: parent.width * 0.86
+                spacing: Math.round(root.sh * 0.026)
 
                 Text {
-                    text: "RESUME PLAYBACK?"
-                    color: root.secondaryColor
-                    font.family: root.globalFont
-                    font.pixelSize: root.sh * 0.0333333
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "Resume Playback?"
+                    color: ComcastTheme.textYellow
+                    font.family: playerRoot.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(14, Math.round(root.sh * 0.044))
+                }
+
+                Text {
+                    visible: (playerRoot.item.title || "") !== ""
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    text: playerRoot.item.title || ""
+                    color: ComcastTheme.textWhite
+                    font.family: playerRoot.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(11, Math.round(root.sh * 0.030))
                 }
 
                 Column {
-                    Repeater {
-                        model: [
-                            "Resume from " + formatTime(savedPositionMs),
-                            "Start from the beginning"
-                        ]
-                        delegate: Item {
-                            width: dialogColumn.width
-                            height: root.sh * 0.0583333
+                    width: parent.width
+                    spacing: Math.round(root.sh * 0.018)
 
-                            Rectangle {
-                                anchors.fill: delegateText
-                                color: root.accentColor
-                                visible: index === choiceIndex
-                            }
+                    ComcastPill {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.round(parent.width * 0.84)
+                        height: Math.round(root.sh * 0.074)
+                        text: "Resume from " + formatTime(savedPositionMs)
+                        selected: choiceIndex === 0
+                    }
 
-                            Text {
-                                id: delegateText
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData
-                                color: index === choiceIndex ? root.surfaceColor : root.primaryColor
-                                font.family: root.globalFont
-                                font.capitalization: Font.AllUppercase
-                                topPadding: root.sh * 0.0041667
-                                leftPadding: root.sw * 0.009375
-                                rightPadding: root.sw * 0.009375
-                                bottomPadding: root.sh * 0.00625
-                                font.pixelSize: root.sh * 0.0416667
-                            }
-                        }
+                    ComcastPill {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.round(parent.width * 0.84)
+                        height: Math.round(root.sh * 0.074)
+                        text: "Start from Beginning"
+                        selected: choiceIndex === 1
                     }
                 }
 
                 Text {
-                    text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-                    color: root.tertiaryColor
-                    font.family: root.globalFont
-                    font.pixelSize: root.sh * 0.0333333
+                    text: (root.hints.select || "[ENTER]") + " Select   "
+                          + (root.hints.navigate || "[ARROWS]") + " Move   "
+                          + (root.hints.back || "[ESC]") + " Back"
+                    color: ComcastTheme.textMuted
+                    font.family: playerRoot.fontBold
+                    font.bold: true
                     anchors.horizontalCenter: parent.horizontalCenter
+                    font.pixelSize: Math.max(10, Math.round(root.sh * 0.026))
                 }
             }
         }

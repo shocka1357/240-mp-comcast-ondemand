@@ -41,7 +41,7 @@ FocusScope {
         var items = []
 
         // APPLICATION section
-        var colorOpts = ["Video 1","Late Night","Synthwave","Terminal","T-120","Amber","Kinescope","SMPTE ECR 1-1978"]
+        var colorOpts = ["Comcast On Demand","Video 1","Late Night","Synthwave","Terminal","T-120","Amber","Kinescope","SMPTE ECR 1-1978"]
         // Adding a new approach to add multiple custom themes at once
         var cThemes = appCore.getCustomColorSchemes()
         if (Object.keys(cThemes).length > 0) {
@@ -57,7 +57,7 @@ FocusScope {
             key: "color_scheme",
             label: "Color Scheme",
             options: colorOpts,
-            value: appSettings["color_scheme"] || "Video 1",
+            value: appSettings["color_scheme"] || "Comcast On Demand",
             description: "Choose your prefered color scheme\nPlease see the wiki for details on adding a custom one",
             moduleId: ""
         })
@@ -68,7 +68,7 @@ FocusScope {
         // If the stored id isn't an enabled module, the display falls back to None.
         var moduleOpts = ["None"] // display labels
         var moduleVals = ["None"] // stored values (module ids)
-        var startupId = appSettings["startup_module"] || "None"
+        var startupId = (appSettings["startup_module"] !== undefined) ? appSettings["startup_module"] : "com.240mp.plex"
         var startupValue = "None"
         for (var mi = 0; mi < installedModules.length; mi++) {
             if (!installedModules[mi].enabled) continue

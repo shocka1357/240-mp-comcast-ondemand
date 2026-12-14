@@ -23,6 +23,12 @@ static QString watchUrlFor(const QString &videoId) {
     return QStringLiteral("https://www.youtube.com/watch?v=") + videoId;
 }
 
+static QString thumbUrlFor(const QString &videoId) {
+    if (videoId.isEmpty())
+        return {};
+    return QStringLiteral("https://i.ytimg.com/vi/") + videoId + QStringLiteral("/hqdefault.jpg");
+}
+
 YouTubeBackend::YouTubeBackend(const QString &appRoot, const QString &dataRoot, QObject *parent)
     : QObject(parent), m_appRoot(appRoot), m_dataRoot(dataRoot)
 {
@@ -152,7 +158,7 @@ static bool parseRssFeed(const QByteArray &data, const QString &channelId,
     static const QLatin1String kAtomNs("http://www.w3.org/2005/Atom");
     QXmlStreamReader xml(data);
     bool inEntry = false;
-    QString videoId, title, altLink;
+    QString videoId, title, altLink, thumbUrl, description;
     QDateTime published;
     while (!xml.atEnd()) {
         xml.readNext();
@@ -163,6 +169,8 @@ static bool parseRssFeed(const QByteArray &data, const QString &channelId,
                 videoId.clear();
                 title.clear();
                 altLink.clear();
+                thumbUrl.clear();
+                description.clear();
                 published = QDateTime();
             } else if (!inEntry && name == QLatin1String("title") && channelName->isEmpty()) {
                 *channelName = xml.readElementText();
@@ -178,6 +186,10 @@ static bool parseRssFeed(const QByteArray &data, const QString &channelId,
                        && xml.attributes().value(QLatin1String("rel")) == QLatin1String("alternate")) {
                 // Shorts expose a /shorts/<id> alternate href; normal uploads use /watch?v=<id>
                 altLink = xml.attributes().value(QLatin1String("href")).toString();
+            } else if (inEntry && thumbUrl.isEmpty() && name == QLatin1String("thumbnail")) {
+                thumbUrl = xml.attributes().value(QLatin1String("url")).toString();
+            } else if (inEntry && description.isEmpty() && name == QLatin1String("description")) {
+                description = xml.readElementText().simplified();
             }
         } else if (xml.isEndElement() && xml.name() == QLatin1String("entry")) {
             inEntry = false;
@@ -192,6 +204,8 @@ static bool parseRssFeed(const QByteArray &data, const QString &channelId,
                                                    : QString();
             v["publishedMs"] = published.isValid() ? published.toMSecsSinceEpoch() : qint64(0);
             v["url"]         = watchUrlFor(videoId);
+            v["thumbUrl"]    = thumbUrl.isEmpty() ? thumbUrlFor(videoId) : thumbUrl;
+            v["description"] = description;
             v["isShort"]     = altLink.contains(QLatin1String("/shorts/"));
             videos->append(v);
         }
@@ -280,6 +294,14 @@ QVariantList YouTubeBackend::buildChannelList() const {
         c["channelId"]  = id;
         c["title"]      = entry.channelName.isEmpty() ? id : entry.channelName;
         c["videoCount"] = entry.videos.size();
+        if (!entry.videos.isEmpty()) {
+            const QVariantMap first = entry.videos.first().toMap();
+            c["thumbUrl"]    = first.value("thumbUrl").toString();
+            c["latestTitle"] = first.value("title").toString();
+        } else {
+            c["thumbUrl"]    = QString();
+            c["latestTitle"] = QString();
+        }
         channels << c;
     }
     std::sort(channels.begin(), channels.end(), [](const QVariant &a, const QVariant &b) {
@@ -473,6 +495,7 @@ void YouTubeBackend::spawnNextPlaylistFetch() {
                 v["publishedAt"] = QString();
                 v["publishedMs"] = qint64(0);
                 v["url"]         = watchUrlFor(videoId);
+                v["thumbUrl"]    = thumbUrlFor(videoId);
                 v["isShort"]     = false; // not detectable from flat entries
                 videos.append(v);
             }
@@ -550,6 +573,14 @@ QVariantList YouTubeBackend::buildPlaylistList() const {
                         : !entry.fetchedTitle.isEmpty() ? entry.fetchedTitle
                                                         : id;
         p["videoCount"] = entry.videos.size();
+        if (!entry.videos.isEmpty()) {
+            const QVariantMap first = entry.videos.first().toMap();
+            p["thumbUrl"]    = first.value("thumbUrl").toString();
+            p["latestTitle"] = first.value("title").toString();
+        } else {
+            p["thumbUrl"]    = QString();
+            p["latestTitle"] = QString();
+        }
         playlists << p;
     }
     return playlists; // file order — the user's own curation is the sort
@@ -640,6 +671,7 @@ QVariantList YouTubeBackend::getHistory() const {
         v["channelName"] = entry.value("channelName").toString();
         v["lastPlayed"]  = entry.value("lastPlayed").toLongLong();
         v["url"]         = watchUrlFor(it.key());
+        v["thumbUrl"]    = thumbUrlFor(it.key());
         items << v;
     }
     std::sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
@@ -680,7 +712,9 @@ QVariantList YouTubeBackend::getWatchLater() const {
     QVariantList items = loadWatchLater();
     for (QVariant &v : items) {
         QVariantMap m = v.toMap();
-        m["url"] = watchUrlFor(m.value("videoId").toString());
+        const QString vid = m.value("videoId").toString();
+        m["url"]      = watchUrlFor(vid);
+        m["thumbUrl"] = thumbUrlFor(vid);
         v = m;
     }
     return items;

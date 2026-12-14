@@ -23,6 +23,13 @@ Window {
 
     // --- Color Schemes ---
     readonly property var themes: ({
+        "Comcast On Demand": {
+            "primary": "#F4F7FC",
+            "secondary": "#CBD9EE",
+            "tertiary": "#8BA5CA",
+            "surface": "#1A3665",
+            "accent": "#FAF49E"
+        },
         "Video 1": {
             "primary": "#FFFFFF",
             "secondary": "#C2BFE4",
@@ -81,12 +88,12 @@ Window {
         }
     })
     property var allThemes: themes  // may gain a "Custom" entry on startup
-    property string currentTheme: "Video 1"
-    property string primaryColor:   (allThemes[currentTheme] || allThemes["Video 1"]).primary
-    property string secondaryColor: (allThemes[currentTheme] || allThemes["Video 1"]).secondary
-    property string tertiaryColor:  (allThemes[currentTheme] || allThemes["Video 1"]).tertiary
-    property string surfaceColor:   (allThemes[currentTheme] || allThemes["Video 1"]).surface
-    property string accentColor:    (allThemes[currentTheme] || allThemes["Video 1"]).accent
+    property string currentTheme: "Comcast On Demand"
+    property string primaryColor:   (allThemes[currentTheme] || allThemes["Comcast On Demand"]).primary
+    property string secondaryColor: (allThemes[currentTheme] || allThemes["Comcast On Demand"]).secondary
+    property string tertiaryColor:  (allThemes[currentTheme] || allThemes["Comcast On Demand"]).tertiary
+    property string surfaceColor:   (allThemes[currentTheme] || allThemes["Comcast On Demand"]).surface
+    property string accentColor:    (allThemes[currentTheme] || allThemes["Comcast On Demand"]).accent
 
     readonly property real sw: width
     readonly property real sh: height
@@ -130,10 +137,10 @@ Window {
             root.allThemes = t
         }
 
-        var savedTheme = (cfg.app && cfg.app.color_scheme) || "Video 1"
+        var savedTheme = (cfg.app && cfg.app.color_scheme) || "Comcast On Demand"
         if (savedTheme === "Custom" && !root.allThemes["Custom"]) {
-            appCore.save_setting("", "color_scheme", "Video 1")
-            savedTheme = "Video 1"
+            appCore.save_setting("", "color_scheme", "Comcast On Demand")
+            savedTheme = "Comcast On Demand"
         }
         root.currentTheme = savedTheme
 
@@ -154,6 +161,23 @@ Window {
             root.width = macScreenWidth
             root.height = macScreenHeight
         }
+
+        // Launch directly into the startup module (Plex On Demand by default)
+        // without flashing ModuleList.qml on startup, while keeping ModuleList
+        // at the bottom of the app nav stack so going back reaches Classic Menu.
+        var entryPoint = appCore.startupModuleEntryPoint()
+        if (entryPoint) {
+            root._startupNavigated = true
+            root.appNavStack.push({
+                source: "views/ModuleList.qml",
+                params: {},
+                listState: {}
+            })
+            moduleLoader.setSource(entryPoint, { "navParams": { fromAppStartup: true } })
+        } else {
+            root._startupNavigated = true
+            moduleLoader.setSource("views/ModuleList.qml", {})
+        }
     }
     
     FontLoader {
@@ -169,7 +193,19 @@ Window {
     FontLoader {
         id: unifontLoader; source: "assets/fonts/unifont.otf"
     }
+    FontLoader {
+        id: liberationSansBold; source: "assets/fonts/LiberationSans-Bold.ttf"
+    }
+    FontLoader {
+        id: liberationSansRegular; source: "assets/fonts/LiberationSans-Regular.ttf"
+    }
+    FontLoader {
+        id: liberationSansNarrowBold; source: "assets/fonts/LiberationSansNarrow-Bold.ttf"
+    }
     property string globalFont: font.name;
+    property string comcastFontBold: liberationSansBold.name || "Liberation Sans";
+    property string comcastFontRegular: liberationSansRegular.name || "Liberation Sans";
+    property string comcastFontNarrowBold: liberationSansNarrowBold.name || "Liberation Sans Narrow";
 
     // --- INPUT / APP INFO MIRRORS ---
     // Views must bind these via `root.*`, never the appCore/inputManager
@@ -239,7 +275,6 @@ Window {
         id: moduleLoader;
         anchors.fill: parent;
         focus: true;
-        source: "views/ModuleList.qml";
 
         Keys.onPressed: (event) => {
             if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_Q) {
@@ -248,19 +283,7 @@ Window {
         }
 
         onLoaded: {
-            item.forceActiveFocus()
-            if (!root._startupNavigated) {
-                root._startupNavigated = true
-                var entryPoint = appCore.startupModuleEntryPoint()
-                if (entryPoint) {
-                    root.appNavStack.push({
-                        source: moduleLoader.source,
-                        params: root.appCurrentParams,
-                        listState: {}
-                    })
-                    moduleLoader.setSource(entryPoint, { "navParams": { fromAppStartup: true } })
-                }
-            }
+            if (item) item.forceActiveFocus()
         }
 
         Connections {

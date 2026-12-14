@@ -8,7 +8,7 @@
       "key": "enabled",
       "label": "Enabled",
       "type": "toggle",
-      "default": "OFF"
+      "default": "ON"
     },
     {
       "key": "current_user_id",
@@ -73,6 +73,20 @@
       "type": "toggle",
       "default": "OFF",
       "requires_auth": true
+    },
+    {
+      "key": "header_branding",
+      "label": "Header Branding",
+      "type": "list_single",
+      "options": ["Plex Classic", "Comcast Classic"],
+      "default": "Plex Classic"
+    },
+    {
+      "key": "display_framing",
+      "label": "Display Framing",
+      "type": "list_single",
+      "options": ["4:3 Classic", "16:9 Expanded"],
+      "default": "4:3 Classic"
     },
     {
       "key": "skip_credits",

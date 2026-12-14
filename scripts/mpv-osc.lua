@@ -1,9 +1,10 @@
+-- Comcast On Demand / i-Guide styled playback OSD (lower-third trick-play bar)
+-- Preserves all 240-MP controls: Seek, Skip Intro/Credits, Audio, Subtitles, Crop, Playlist, Stop.
 local assdraw = require 'mp.assdraw'
 local mp_utils = require 'mp.utils'
 
 -- Optional map of external sub-file URL -> friendly track name, written by the app
--- so the OSC can show a real subtitle name instead of mpv's URL-derived title
--- (Jellyfin sidecars are served as "Stream.srt?api_key=..."). Absent for most plays.
+-- so the OSC can show a real subtitle name instead of mpv's URL-derived title.
 local subinfo = {}
 do
     local path = mp.get_opt("subinfo-file")
@@ -23,59 +24,71 @@ local focus_btn = 1  -- index into visible left buttons + STOP; varies with trac
 local update_timer = nil
 local idle_timer = nil
 local skip_active = false
+local last_trick = "" -- "REW" | "FF" | ""
+local trick_timer = nil
 
 local SEEK_SECONDS = 10
 local MENU_TIMEOUT = 5
 
--- Colors (ABGR format for ASS)
-local C_WHITE = "&HFFFFFF&"
-local C_BLACK = "&H000000&"
-local A_OPAQUE = "&H00&"
-local A_TRANS  = "&HFF&"
-local A_DIM    = "&H99&"  -- 40% opacity for unfocused seek fill
+-- Comcast On Demand palette in ASS BGR (&HBBGGRR&) format
+local C_WHITE       = "&HFFFFFF&"
+local C_DARK_TEXT   = "&H1C1511&" -- #11151C
+local C_SHADOW      = "&H291307&" -- #071329
+local C_NAVY_PANEL  = "&H653114&" -- #143165
+local C_NAVY_DARK   = "&H4B230E&" -- #0E234B
+local C_STEEL_HDR   = "&HB8784E&" -- #4E78B8
+local C_PILL_BLUE   = "&H965129&" -- #295196
+local C_BORDER_SILV = "&HE2C6B0&" -- #B0C6E2
+local C_YELLOW_FILL = "&H81E9F7&" -- #F7E981
+local C_YELLOW_TEXT = "&H8BEDF6&" -- #F6ED8B
+local C_MUTED_BLUE  = "&HF5DBC7&" -- #C7DBF5
+local C_BADGE_RED   = "&H1E24DF&" -- #DF241E
+
+local A_OPAQUE      = "&H00&"
+local A_PANEL       = "&H18&" -- ~90% opacity classic cable OSD
+local A_HEADER      = "&H12&"
+local A_DIM         = "&H66&"
+
+local function ass_escape(s)
+    if not s then return "" end
+    return tostring(s):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}")
+end
 
 local function get_audio_str()
-    -- Transcoded stream: read track info passed explicitly from QML
     local transcode_audio = mp.get_opt("transcode-audio")
     if transcode_audio and transcode_audio ~= "" then
-        if transcode_audio == "Off" then return "(NONE)" end
-        return (transcode_audio:gsub("_", " ")):upper()
+        if transcode_audio == "Off" then return "None" end
+        return (transcode_audio:gsub("_", " "))
     end
 
     local id = mp.get_property_number("current-tracks/audio/id", 0)
-    if id == 0 then return "(NONE)" end
-    local title    = (mp.get_property("current-tracks/audio/title", "") or ""):upper()
+    if id == 0 then return "None" end
+    local title    = mp.get_property("current-tracks/audio/title", "") or ""
     local lang     = (mp.get_property("current-tracks/audio/lang",  "") or ""):upper()
     local codec    = (mp.get_property("current-tracks/audio/codec", "") or ""):upper()
     local channels = mp.get_property_number("current-tracks/audio/audio-channels", 0)
-    local rate     = mp.get_property_number("current-tracks/audio/demux-samplerate", 0)
     local parts = {}
     if title    ~= "" then parts[#parts+1] = title end
     if lang     ~= "" then parts[#parts+1] = lang  end
     if codec    ~= "" then parts[#parts+1] = codec end
-    if channels  > 0  then parts[#parts+1] = channels .. "CH" end
-    if rate      > 0  then parts[#parts+1] = rate .. " HZ" end
+    if channels  > 0  then parts[#parts+1] = channels .. "ch" end
     return table.concat(parts, " ")
 end
 
 local function get_sub_str()
-    -- Burned-in transcode sub: there is no mpv track to read, so the app passes
-    -- the selected track's name (spaces as underscores) for display.
     local transcode_sub = mp.get_opt("transcode-sub")
     if transcode_sub and transcode_sub ~= "" then
-        if transcode_sub == "Off" then return "(NONE)" end
-        return (transcode_sub:gsub("_", " ")):upper()
+        if transcode_sub == "Off" then return "Off" end
+        return (transcode_sub:gsub("_", " "))
     end
 
     local id = mp.get_property_number("current-tracks/sub/id", 0)
-    if id == 0 then return "(NONE)" end
-    -- External sidecar with an app-provided friendly name (e.g. Jellyfin): use it
-    -- instead of mpv's URL-derived title.
+    if id == 0 then return "Off" end
     local ext = mp.get_property("current-tracks/sub/external-filename", "") or ""
     if ext ~= "" and subinfo[ext] and subinfo[ext] ~= "" then
-        return tostring(subinfo[ext]):upper()
+        return tostring(subinfo[ext])
     end
-    local title = (mp.get_property("current-tracks/sub/title", "") or ""):upper()
+    local title = mp.get_property("current-tracks/sub/title", "") or ""
     local lang  = (mp.get_property("current-tracks/sub/lang",  "") or ""):upper()
     local codec = (mp.get_property("current-tracks/sub/codec", "") or ""):upper()
     local parts = {}
@@ -85,12 +98,26 @@ local function get_sub_str()
     return table.concat(parts, " ")
 end
 
--- Set by the app when the subtitle is burned into the stream and only the module
--- can change it (Jellyfin transcode): mpv has no sub track to cycle, so the
--- SUBTITLE button asks the module to re-request the stream instead.
+local function get_media_title()
+    local t = mp.get_property("media-title", "") or ""
+    if t == "" or t:match("^https?://") then
+        return "On Demand"
+    end
+    if #t > 44 then
+        return t:sub(1, 43) .. "..."
+    end
+    return t
+end
+
+local function get_transport_label()
+    if last_trick == "REW" then return "<< REW" end
+    if last_trick == "FF"  then return "FF >>"  end
+    local paused = mp.get_property_bool("pause", false)
+    if paused then return "|| PAUSE" end
+    return "> PLAY"
+end
+
 local sub_cycle   = mp.get_opt("sub-cycle") == "1"
--- Same for audio when the track is baked into the stream (Jellyfin transcode):
--- the AUDIO button asks the module to re-request rather than cycling locally.
 local audio_cycle = mp.get_opt("audio-cycle") == "1"
 
 local btn_actions = {
@@ -115,7 +142,6 @@ local btn_actions = {
 }
 
 local function has_subtitle_tracks()
-    -- Burned-in transcode subs never appear in the track list.
     if sub_cycle then return true end
     local tracks = mp.get_property_native("track-list", {})
     for _, t in ipairs(tracks) do
@@ -128,36 +154,31 @@ local function has_playlist()
     return (mp.get_property_number("playlist-count", 1) or 1) > 1
 end
 
--- Set by MpvController on decode paths where --panscan blanks the video
--- (Pi 3 overlay path with 1080p Playback ON) — the CROP button would be a no-op.
 local hide_crop = mp.get_opt("hide-crop") == "1"
 
 local function build_left_btns(has_sub, has_pl, bar_w)
     local btns = {}
     if skip_active then
-        btns[#btns + 1] = {label="SKIP", width=math.floor(bar_w * 0.090625), action=function()
+        btns[#btns + 1] = {label="Skip", width=math.floor(bar_w * 0.11), action=function()
             mp.commandv("script-message", "skip-segment")
         end}
     end
-    btns[#btns + 1] = {label="AUDIO", width=math.floor(bar_w * 0.109375), action=btn_actions[1]}
+    btns[#btns + 1] = {label="Audio", width=math.floor(bar_w * 0.125), action=btn_actions[1]}
     if has_sub then
-        table.insert(btns, {label="SUBTITLE", width=math.floor(bar_w * 0.15625), action=btn_actions[2]})
+        table.insert(btns, {label="Subtitles", width=math.floor(bar_w * 0.165), action=btn_actions[2]})
     end
     if not hide_crop then
-        table.insert(btns, {label="CROP", width=math.floor(bar_w * 0.090625), action=btn_actions[3]})
+        table.insert(btns, {label="Crop", width=math.floor(bar_w * 0.11), action=btn_actions[3]})
     end
     if has_pl then
-        table.insert(btns, {label="<", width=math.floor(bar_w * 0.055), action=btn_actions[5]})
-        table.insert(btns, {label=">", width=math.floor(bar_w * 0.055), action=btn_actions[6]})
+        table.insert(btns, {label="<", width=math.floor(bar_w * 0.065), action=btn_actions[5]})
+        table.insert(btns, {label=">", width=math.floor(bar_w * 0.065), action=btn_actions[6]})
     end
     return btns
 end
 
 local transcode_offset = tonumber(mp.get_opt("transcode-offset") or "0") or 0
 
--- Latch duration on the first valid read of each file: when Plex restarts an HLS
--- transcode after rapid seeking, `duration` can spike mid-stream and corrupt the
--- end-time display. Cleared per file so each playlist item latches its own duration.
 local stable_duration = nil
 mp.observe_property("duration", "number", function(_, value)
     if value and value > 0 and not stable_duration then
@@ -178,8 +199,6 @@ local function format_time(seconds)
     end
 end
 
--- Draw a filled rectangle with an optional border.
--- Uses ass:pos() (no \an tag) to match mpv's expected drawing coordinate origin.
 local function draw_rect(ass, x, y, w, h, fc, fa, bs, bc)
     ass:new_event()
     ass:pos(x, y)
@@ -191,12 +210,23 @@ local function draw_rect(ass, x, y, w, h, fc, fa, bs, bc)
     ass:draw_stop()
 end
 
--- Draw a text label using VCR OSD Mono.
-local function draw_text(ass, x, y, anchor, text, fs, fc, fa)
+local function draw_round_rect(ass, x, y, w, h, r, fc, fa, bs, bc)
+    ass:new_event()
+    ass:pos(x, y)
+    ass:append(string.format(
+        "{\\bord%d\\3c%s\\3a&H00&\\1c%s\\1a%s\\shad0}",
+        bs, bc, fc, fa))
+    ass:draw_start()
+    ass:round_rect_cw(0, 0, w, h, r)
+    ass:draw_stop()
+end
+
+local function draw_text(ass, x, y, anchor, text, fs, fc, fa, shadow)
+    local sh = shadow and ("\\shad1\\4c" .. C_SHADOW .. "\\4a&H20&") or "\\shad0"
     ass:new_event()
     ass:append(string.format(
-        "{\\an%d\\pos(%d,%d)\\fnVCR OSD Mono\\fs%d\\1c%s\\1a%s\\shad0\\bord0}%s",
-        anchor, x, y, fs, fc, fa, text))
+        "{\\an%d\\pos(%d,%d)\\fnLiberation Sans\\b1\\fs%d\\1c%s\\1a%s%s\\bord0}%s",
+        anchor, x, y, fs, fc, fa, sh, ass_escape(text)))
 end
 
 local function draw_menu()
@@ -204,89 +234,125 @@ local function draw_menu()
     local ww, wh = mp.get_osd_size()
     if ww == 0 or wh == 0 then return end
 
-    -- Layout constants
-    local fs      = math.floor(wh * 0.0333333)   -- font size
-    local lm      = math.floor(ww * 0.12)    -- left margin
-    local rm      = math.floor(ww * 0.88)    -- right margin
+    -- Keep 4:3-proportion lower-third panel centered nicely on widescreen displays too
+    local stage_w = math.min(ww, math.floor(wh * 1.48))
+    local panel_w = math.floor(stage_w * 0.88)
+    local panel_x = math.floor((ww - panel_w) / 2)
+    local panel_h = math.floor(wh * 0.265)
+    local panel_y = math.floor(wh * 0.695)
+
+    local pad_x   = math.floor(panel_w * 0.032)
+    local lm      = panel_x + pad_x
+    local rm      = panel_x + panel_w - pad_x
     local bar_w   = rm - lm
+
+    local fs      = math.max(12, math.floor(wh * 0.030))
+    local fs_sm   = math.max(10, math.floor(wh * 0.024))
     local border  = 2
 
-    -- Heights derived from fs so they scale consistently with the font
-    local bar_h   = math.floor(fs * 2)
-    local btn_h   = math.floor(fs * 1.5)
-    local btn_gap = math.floor(bar_w * 0.025)
+    -- ── Main Comcast Navy Beveled Lower-Third Panel ───────────────────
+    draw_round_rect(ass, panel_x, panel_y, panel_w, panel_h, 8,
+                    C_NAVY_PANEL, A_PANEL, border, C_BORDER_SILV)
 
-    -- Row y-positions
-    local row1_y  = math.floor(wh * 0.7083333)
-    local bar_y   = math.floor(wh * 0.74375)
-    local btn_y   = math.floor(wh * 0.8333333)
+    -- Metallic Steel-Blue Top Header Strip inside panel
+    local hdr_h = math.floor(panel_h * 0.28)
+    draw_rect(ass, panel_x + border, panel_y + border,
+              panel_w - border * 2, hdr_h, C_STEEL_HDR, A_HEADER, 0, C_STEEL_HDR)
 
-    local has_sub    = has_subtitle_tracks()
-    local stop_w     = math.floor(bar_w * 0.090625)
-    local left_btns  = build_left_btns(has_sub, has_playlist(), bar_w)
+    -- Mini red ON DEMAND badge on top-left of panel header
+    local badge_w = math.floor(panel_w * 0.145)
+    local badge_h = math.floor(hdr_h * 0.72)
+    local badge_y = panel_y + border + math.floor((hdr_h - badge_h) / 2)
+    draw_round_rect(ass, lm, badge_y, badge_w, badge_h, 3,
+                    C_BADGE_RED, A_OPAQUE, 1, C_WHITE)
+    draw_text(ass, lm + math.floor(badge_w / 2), badge_y + math.floor(badge_h / 2),
+              5, "ON DEMAND", math.max(9, math.floor(fs_sm * 0.85)), C_WHITE, A_OPAQUE, false)
 
-    -- ── Track info (top-left) ─────────────────────────────────────
-    local info_fs  = math.floor(fs * 1)
-    local info_lh  = math.floor(info_fs * 1.5)
-    local info_y   = math.floor(wh * 0.125)
+    -- Program Title & Transport Status (PLAY / PAUSE / FF / REW)
+    local hdr_cy = panel_y + border + math.floor(hdr_h / 2)
+    draw_text(ass, lm + badge_w + math.floor(pad_x * 0.65), hdr_cy,
+              4, get_media_title(), fs, C_WHITE, A_OPAQUE, true)
+    draw_text(ass, rm, hdr_cy, 6, get_transport_label(), fs, C_YELLOW_TEXT, A_OPAQUE, true)
 
-    draw_text(ass, lm, info_y, 4, "AUDIO: " .. get_audio_str(), info_fs, C_WHITE, A_OPAQUE)
+    -- ── Track info strip (Audio / Subtitles) ──────────────────────────
+    local has_sub  = has_subtitle_tracks()
+    local info_y   = panel_y + hdr_h + math.floor(panel_h * 0.105)
+    local track_line = "Audio: " .. get_audio_str()
     if has_sub then
-        draw_text(ass, lm, info_y + info_lh, 4, "SUBTITLE: " .. get_sub_str(),  info_fs, C_WHITE, A_OPAQUE)
+        track_line = track_line .. "   |   Subtitles: " .. get_sub_str()
     end
+    draw_text(ass, lm, info_y, 4, track_line, fs_sm, C_MUTED_BLUE, A_OPAQUE, true)
 
-    -- ── Row 1: Time text ──────────────────────────────────────────
+    -- ── Elapsed / Remaining / Total time ──────────────────────────────
     local total    = stable_duration or (mp.get_property_number("duration", 0) or 0)
     local time_pos = math.min(math.max(0, (mp.get_property_number("time-pos", 0) or 0) + transcode_offset), total)
+    local remain   = math.max(0, total - time_pos)
     local percent  = (total > 0) and math.min(100, math.max(0, time_pos / total * 100)) or 0
 
-    draw_text(ass, lm, row1_y, 4, format_time(time_pos), fs, C_WHITE, A_OPAQUE)
-    draw_text(ass, rm, row1_y, 6, format_time(total),    fs, C_WHITE, A_OPAQUE)
+    local time_str = format_time(time_pos) .. " / " .. format_time(total) .. " (-" .. format_time(remain) .. ")"
+    draw_text(ass, rm, info_y, 6, time_str, fs_sm, C_WHITE, A_OPAQUE, true)
 
-    -- ── Row 2: Seek bar ───────────────────────────────────────────
-    local pad   = 2
-    local inset = border + pad
+    -- ── Seek Progress Bar (Butter-Yellow fill on recessed dark navy) ──
+    local bar_y   = panel_y + hdr_h + math.floor(panel_h * 0.215)
+    local bar_h   = math.max(12, math.floor(panel_h * 0.145))
+    local bar_bc  = (focus_row == 0) and C_YELLOW_FILL or C_BORDER_SILV
+    draw_round_rect(ass, lm, bar_y, bar_w, bar_h, math.floor(bar_h / 2),
+                    C_NAVY_DARK, A_OPAQUE, border, bar_bc)
 
-    -- Transparent box with white border
-    draw_rect(ass, lm, bar_y, bar_w, bar_h, C_BLACK, A_TRANS, border, C_WHITE)
-
-    -- Progress fill (full opacity when focused, 40% when not)
+    local inset      = border + 2
     local inner_w    = bar_w - 2 * inset
     local fill_w     = math.max(0, math.floor(inner_w * (percent / 100)))
     local fill_alpha = (focus_row == 0) and A_OPAQUE or A_DIM
     if fill_w > 0 then
-        draw_rect(ass, lm + inset, bar_y + inset, fill_w, bar_h - 2 * inset,
-                  C_WHITE, fill_alpha, 0, C_WHITE)
+        draw_round_rect(ass, lm + inset, bar_y + inset, fill_w, bar_h - 2 * inset,
+                        math.floor((bar_h - 2 * inset) / 2),
+                        C_YELLOW_FILL, fill_alpha, 0, C_YELLOW_FILL)
     end
 
-    -- ── Row 3: Buttons ────────────────────────────────────────────
-    -- Left group: [SKIP], AUDIO, [SUBTITLE], [CROP], [< >]
-    local stop_idx = #left_btns + 1
+    -- ── Comcast Glossy Pill Buttons Row ───────────────────────────────
+    local btn_y      = panel_y + hdr_h + math.floor(panel_h * 0.43)
+    local btn_h      = math.max(20, math.floor(panel_h * 0.225))
+    local btn_r      = math.floor(btn_h / 2)
+    local btn_gap    = math.floor(bar_w * 0.020)
+    local stop_w     = math.floor(bar_w * 0.12)
+    local left_btns  = build_left_btns(has_sub, has_playlist(), bar_w)
+    local stop_idx   = #left_btns + 1
+
     local bx = lm
     for i, btn in ipairs(left_btns) do
         local sel    = (focus_row == 1 and focus_btn == i)
-        local fill_c = sel and C_WHITE or C_BLACK
-        local fill_a = sel and A_OPAQUE or A_TRANS
-        local text_c = sel and C_BLACK  or C_WHITE
+        local fill_c = sel and C_YELLOW_FILL or C_PILL_BLUE
+        local bord_c = sel and C_WHITE       or C_BORDER_SILV
+        local text_c = sel and C_DARK_TEXT   or C_WHITE
 
-        draw_rect(ass, bx, btn_y, btn.width, btn_h, fill_c, fill_a, border, C_WHITE)
-        draw_text(ass, bx + btn.width / 2, btn_y + btn_h / 2, 5,
-                  btn.label, fs, text_c, A_OPAQUE)
+        draw_round_rect(ass, bx, btn_y, btn.width, btn_h, btn_r,
+                        fill_c, A_OPAQUE, border, bord_c)
+        draw_text(ass, bx + math.floor(btn.width / 2), btn_y + math.floor(btn_h / 2), 5,
+                  btn.label, fs_sm, text_c, A_OPAQUE, not sel)
         bx = bx + btn.width + btn_gap
     end
 
-    -- Right: STOP
     local stop_x = rm - stop_w
     local sel    = (focus_row == 1 and focus_btn == stop_idx)
-    local fill_c = sel and C_WHITE or C_BLACK
-    local fill_a = sel and A_OPAQUE or A_TRANS
-    local text_c = sel and C_BLACK  or C_WHITE
+    local fill_c = sel and C_YELLOW_FILL or C_PILL_BLUE
+    local bord_c = sel and C_WHITE       or C_BORDER_SILV
+    local text_c = sel and C_DARK_TEXT   or C_WHITE
 
-    draw_rect(ass, stop_x, btn_y, stop_w, btn_h, fill_c, fill_a, border, C_WHITE)
-    draw_text(ass, stop_x + stop_w / 2, btn_y + btn_h / 2, 5,
-              "STOP", fs, text_c, A_OPAQUE)
+    draw_round_rect(ass, stop_x, btn_y, stop_w, btn_h, btn_r,
+                    fill_c, A_OPAQUE, border, bord_c)
+    draw_text(ass, stop_x + math.floor(stop_w / 2), btn_y + math.floor(btn_h / 2), 5,
+              "Stop", fs_sm, text_c, A_OPAQUE, not sel)
 
     mp.set_osd_ass(ww, wh, ass.text)
+end
+
+local function flash_trick(kind)
+    last_trick = kind
+    if trick_timer then trick_timer:kill() end
+    trick_timer = mp.add_timeout(1.2, function()
+        last_trick = ""
+        if menu_visible then draw_menu() end
+    end)
 end
 
 local function reset_idle_timer()
@@ -316,23 +382,27 @@ local function update_nav(action)
         focus_row = 1
     elseif action == "left" then
         if focus_row == 0 then
+            flash_trick("REW")
             mp.command("seek -" .. SEEK_SECONDS)
         else
             local has_sub = has_subtitle_tracks()
             local has_pl  = has_playlist()
-            local ww, _   = mp.get_osd_size()
-            local bar_w   = math.floor(ww * 0.88) - math.floor(ww * 0.12)
+            local ww, wh  = mp.get_osd_size()
+            local stage_w = math.min(ww, math.floor(wh * 1.48))
+            local bar_w   = math.floor(stage_w * 0.88 * 0.936)
             local total   = #build_left_btns(has_sub, has_pl, bar_w) + 1
             focus_btn = focus_btn > 1 and focus_btn - 1 or total
         end
     elseif action == "right" then
         if focus_row == 0 then
+            flash_trick("FF")
             mp.command("seek " .. SEEK_SECONDS)
         else
             local has_sub = has_subtitle_tracks()
             local has_pl  = has_playlist()
-            local ww, _   = mp.get_osd_size()
-            local bar_w   = math.floor(ww * 0.88) - math.floor(ww * 0.12)
+            local ww, wh  = mp.get_osd_size()
+            local stage_w = math.min(ww, math.floor(wh * 1.48))
+            local bar_w   = math.floor(stage_w * 0.88 * 0.936)
             local total   = #build_left_btns(has_sub, has_pl, bar_w) + 1
             focus_btn = focus_btn < total and focus_btn + 1 or 1
         end
@@ -340,7 +410,8 @@ local function update_nav(action)
         local has_sub   = has_subtitle_tracks()
         local has_pl    = has_playlist()
         local ww, wh    = mp.get_osd_size()
-        local bar_w     = math.floor(ww * 0.88) - math.floor(ww * 0.12)
+        local stage_w   = math.min(ww, math.floor(wh * 1.48))
+        local bar_w     = math.floor(stage_w * 0.88 * 0.936)
         local btns      = build_left_btns(has_sub, has_pl, bar_w)
         local total     = #btns + 1
         local clamped   = math.min(focus_btn, total)
@@ -368,8 +439,6 @@ local function toggle_menu()
         mp.remove_key_binding("menu-esc")
         mp.remove_key_binding("menu-bs")
     else
-        -- Tell the volume bar (mpv-media-keys.lua) to stand down — the two OSDs
-        -- share the same spot and are mutually exclusive.
         mp.commandv("script-message", "240mp-osd-volume-hide")
         menu_visible = true
         focus_row    = 1
@@ -387,15 +456,10 @@ local function toggle_menu()
     end
 end
 
--- The volume bar (mpv-media-keys.lua) broadcasts this when it appears; close the
--- menu so the two OSDs never overlap. toggle_menu() runs the full teardown.
 mp.register_script_message("240mp-osd-menu-hide", function()
     if menu_visible then toggle_menu() end
 end)
 
--- mpv-media-keys.lua broadcasts this on seek / chapter changes so the nav menu
--- pops up to show the new position. Open it if closed; otherwise just redraw
--- and restart the auto-hide timer.
 mp.register_script_message("240mp-osd-menu-show", function()
     if menu_visible then
         reset_idle_timer()
@@ -405,20 +469,13 @@ mp.register_script_message("240mp-osd-menu-show", function()
     end
 end)
 
--- Forced bindings so UP/DOWN take priority over mpv's default seek bindings
--- on desktop (macOS/Linux with native keyboard input).
 mp.add_forced_key_binding("UP",   "open_menu_up",   toggle_menu)
 mp.add_forced_key_binding("DOWN", "open_menu_down", toggle_menu)
 
--- ESC / BS quit when the menu is not visible. When the menu opens it adds
--- forced bindings for these keys that take priority automatically; when it
--- closes those forced bindings are removed and these become active again.
 mp.add_key_binding("ESC", "bg-esc", function() mp.command("quit") end)
 mp.add_key_binding("BS",  "bg-bs",  function() mp.command("quit") end)
 
 mp.register_script_message("skip-overlay-state", function(state)
     skip_active = (state == "1")
-    -- Land focus on SKIP (first button) so ENTER skips immediately —
-    -- focus_btn otherwise persists from the last menu interaction.
     if skip_active then focus_btn = 1 end
 end)

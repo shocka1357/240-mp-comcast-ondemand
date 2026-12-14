@@ -1,8 +1,7 @@
 import QtQuick
-import Components
+import "../../plex/components"
 
-// Playlist list from youtube_playlists.txt, in file order (the user's own
-// curation is the sort — no letter-nav panel, unlike Channels).
+// Comcast On Demand YouTube Playlists directory (in user curation order).
 FocusScope {
     id: playlistsRoot
 
@@ -16,6 +15,9 @@ FocusScope {
     property bool isLoading: false
     property string errorMessage: ""
 
+    readonly property var focusedPlaylist: (itemList.currentIndex >= 0 && itemList.currentIndex < items.length)
+                                           ? items[itemList.currentIndex] : null
+
     Component.onCompleted: {
         isLoading = true
         errorMessage = ""
@@ -27,10 +29,10 @@ FocusScope {
 
         function onPlaylistsLoaded(playlists) {
             playlistsRoot.isLoading = false
-            playlistsRoot.items = playlists
-            if (playlists.length > 0) {
+            playlistsRoot.items = playlists || []
+            if (playlistsRoot.items.length > 0) {
                 var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-                itemList.currentIndex = Math.min(restore, playlists.length - 1)
+                itemList.currentIndex = Math.max(0, Math.min(restore, playlistsRoot.items.length - 1))
                 itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
             }
         }
@@ -46,151 +48,166 @@ FocusScope {
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
             goBack()
             event.accepted = true
-        }
-    }
-
-    // ---
-    // UI
-    // ---
-
-    AppBar {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125 //60
-        anchors.leftMargin: root.sw * 0.125 //80
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-        subtitle: "Playlists"
-    }
-
-    // Loading / empty / error states
-    Text {
-        visible: isLoading
-        text: "LOADING..."
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage !== ""
-        text: errorMessage
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        width: root.sw * 0.76875 //492 — long guidance lines wrap instead of clipping offscreen
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignHCenter
-        font.pixelSize: root.sh * 0.05 //24
-    }
-    Text {
-        visible: !isLoading && errorMessage === "" && items.length === 0
-        text: "NO PLAYLISTS FOUND"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-
-    // Playlist list
-    ListView {
-        id: itemList
-        model: items
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25 //120
-        anchors.leftMargin: root.sw * 0.115625 //74
-        width: root.sw * 0.76875 //492
-        height: root.sh * 0.525 //252
-        clip: true
-        focus: true
-
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) currentIndex--
-            else currentIndex = count - 1
-        }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) currentIndex++
-            else currentIndex = 0
-        }
-        Keys.onReturnPressed: {
+        } else if (event.key === Qt.Key_Up) {
+            if (items.length === 0) return
+            itemList.currentIndex = itemList.currentIndex > 0 ? itemList.currentIndex - 1 : items.length - 1
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Down) {
+            if (items.length === 0) return
+            itemList.currentIndex = itemList.currentIndex < items.length - 1 ? itemList.currentIndex + 1 : 0
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageDown && items.length > 0) {
+            itemList.currentIndex = Math.min(items.length - 1, itemList.currentIndex + 6)
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageUp && items.length > 0) {
+            itemList.currentIndex = Math.max(0, itemList.currentIndex - 6)
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Contain)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             var item = items[itemList.currentIndex]
-            if (!item)
-                return
+            if (!item) return
             playlistsRoot.navigateTo("Subscriptions.qml", {
                 mode: "playlist",
                 playlistId: item.playlistId,
                 playlistName: item.title
             }, { currentIndex: itemList.currentIndex })
-        }
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                playlistsRoot.goBack()
-                event.accepted = true
-            }
-        }
-
-        delegate: Item {
-            width: itemList.width
-            height: root.sh * 0.0583333 //28
-
-            Item {
-                id: textClip
-                width: Math.min(rowText.implicitWidth, itemList.width)
-                height: parent.height
-                clip: true
-
-                Rectangle {
-                    color: root.accentColor
-                    anchors.fill: rowText
-                    visible: itemList.currentIndex === index
-                }
-
-                Text {
-                    id: rowText
-                    text: modelData.title || ""
-                    color: itemList.currentIndex === index ? root.surfaceColor : root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 0
-                    topPadding: root.sh * 0.0041667 //2
-                    leftPadding: root.sw * 0.009375 //6
-                    rightPadding: root.sw * 0.009375 //6
-                    bottomPadding: root.sh * 0.00625 //3
-                    font.pixelSize: root.sh * 0.05 //24
-                }
-
-                SequentialAnimation {
-                    running: (itemList.currentIndex === index) &&
-                             (rowText.implicitWidth > textClip.width)
-                    loops: Animation.Infinite
-                    onRunningChanged: if (!running) rowText.x = 0
-                    PauseAnimation { duration: 1500 }
-                    NumberAnimation {
-                        target: rowText; property: "x"
-                        to: textClip.width - rowText.implicitWidth
-                        duration: Math.abs(to) * 20
-                    }
-                    PauseAnimation { duration: 2000 }
-                    PropertyAction { target: rowText; property: "x"; value: 0 }
-                }
-            }
+            event.accepted = true
         }
     }
 
-    // Footer
-    Text {
-        id: footer
-        text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
+    ComcastShell {
+        id: shell
+        anchors.fill: parent
+        badgeMode: "youtube"
+        sectionTitle: "Playlists"
+        sectionIcon: "folder"
+        infoTitle: focusedPlaylist ? (focusedPlaylist.title || "") : (isLoading ? "Loading..." : "YouTube Playlists")
+        infoSubtitle: focusedPlaylist && focusedPlaylist.videoCount > 0
+                      ? (focusedPlaylist.videoCount + (focusedPlaylist.videoCount === 1 ? " Video" : " Videos"))
+                      : ""
+        infoDescription: {
+            if (focusedPlaylist && focusedPlaylist.latestTitle)
+                return "Starts with: " + focusedPlaylist.latestTitle
+            if (focusedPlaylist)
+                return "Select to browse, play all, or shuffle this YouTube playlist."
+            if (errorMessage !== "") return errorMessage
+            if (isLoading) return "Fetching YouTube playlists..."
+            return "No playlists found."
+        }
+        pipImageUrl: focusedPlaylist ? (focusedPlaylist.thumbUrl || "") : ""
+        footerHint: (root.hints.select || "[ENTER]") + " Open   "
+                    + (root.hints.navigate || "[ARROWS]") + " Move   "
+                    + (root.hints.back || "[ESC]") + " Back"
+        footerRightText: items.length > 0
+                         ? ("Playlist " + (itemList.currentIndex + 1) + " of " + items.length)
+                         : ""
+
+        Item {
+            anchors.fill: parent
+
+            Text {
+                visible: playlistsRoot.isLoading || playlistsRoot.errorMessage !== "" || playlistsRoot.items.length === 0
+                anchors.centerIn: parent
+                width: parent.width * 0.78
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: playlistsRoot.isLoading ? "Loading YouTube playlists..."
+                      : (playlistsRoot.errorMessage !== "" ? playlistsRoot.errorMessage : "No playlists found.")
+                color: ComcastTheme.textMuted
+                font.family: shell.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(12, Math.round(parent.height * 0.082))
+                style: Text.Raised
+                styleColor: ComcastTheme.textShadow
+            }
+
+            readonly property real listTopY: Math.round(parent.height * 0.036)
+            readonly property real bottomReserve: Math.round(parent.height * 0.115)
+
+            Rectangle {
+                visible: !playlistsRoot.isLoading && playlistsRoot.items.length > 0
+                x: shell.contentMarginX
+                y: parent.listTopY
+                width: parent.width - shell.contentMarginX * 2
+                height: parent.height - parent.listTopY - parent.bottomReserve
+                radius: Math.max(3, Math.round(shell.stageH * 0.008))
+                color: "#0F2652"
+                border.width: 1
+                border.color: "#436AA5"
+                clip: true
+
+                ListView {
+                    id: itemList
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    model: playlistsRoot.items
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    readonly property real rowH: Math.max(24, Math.floor(height / 6))
+
+                    delegate: ComcastListRow {
+                        width: itemList.width
+                        height: itemList.rowH
+                        rowIndex: index
+                        title: modelData.title || ""
+                        rightText: modelData.videoCount > 0
+                                   ? (modelData.videoCount + (modelData.videoCount === 1 ? " Video" : " Videos"))
+                                   : ""
+                        selected: itemList.currentIndex === index
+                    }
+                }
+            }
+
+            Row {
+                visible: !playlistsRoot.isLoading && playlistsRoot.items.length > 6
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Math.round(parent.height * 0.024)
+                spacing: Math.round(parent.width * 0.012)
+
+                Text {
+                    visible: !itemList.atYBeginning
+                    text: "\u25B2"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(shell.bodyH * 0.064))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    text: "More"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.072))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    visible: !itemList.atYEnd
+                    text: "\u25BC"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(9, Math.round(shell.bodyH * 0.064))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+                Text {
+                    text: "Choices"
+                    color: ComcastTheme.textWhite
+                    font.family: shell.fontBold
+                    font.bold: true
+                    font.pixelSize: Math.max(10, Math.round(shell.bodyH * 0.072))
+                    style: Text.Raised
+                    styleColor: ComcastTheme.textShadow
+                }
+            }
+        }
     }
 }

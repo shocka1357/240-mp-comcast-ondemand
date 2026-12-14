@@ -15,6 +15,7 @@
 #include <QDebug>
 #include <QDateTime>
 #include <QRandomGenerator>
+#include <algorithm>
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -522,7 +523,7 @@ QJsonObject PlexBackend::homeUserEntry(const QJsonObject &u) {
     QJsonObject entry;
     entry["id"]      = QString::number(u["id"].toInt());
     entry["uuid"]    = u["uuid"].toString();
-    entry["title"]   = u["title"].toString(u["username"].toString()).toUpper();
+    entry["title"]   = u["title"].toString(u["username"].toString());
     entry["managed"] = u["managed"].toBool();
     // "protected" means the profile has a PIN. Authoritative for prompting;
     // see activateUser for why it is re-read live rather than trusted from cache.
@@ -852,21 +853,75 @@ QString PlexBackend::videoQuality() const {
 // ---------------------------------------------------------------------------
 
 QString PlexBackend::msToDisplay(int ms) {
-    if (ms <= 0) return QStringLiteral("0MIN");
+    if (ms <= 0) return QStringLiteral("0m");
     int totalMin = ms / 60000;
     int hours = totalMin / 60;
     int mins  = totalMin % 60;
     if (hours > 0)
-        return QStringLiteral("%1HR:%2MIN").arg(hours).arg(mins, 2, 10, QLatin1Char('0'));
-    return QStringLiteral("%1MIN").arg(mins);
+        return mins > 0 ? QStringLiteral("%1h %2m").arg(hours).arg(mins)
+                        : QStringLiteral("%1h").arg(hours);
+    return QStringLiteral("%1m").arg(mins);
+}
+
+QString PlexBackend::photoTranscodeUrl(const QString &path, int width, int height) const {
+    if (path.isEmpty()) return {};
+    if (path.startsWith(QLatin1String("http://")) || path.startsWith(QLatin1String("https://")))
+        return path;
+    const QString uri = serverUrl();
+    const QString token = serverToken();
+    if (uri.isEmpty()) return {};
+    QUrl url(uri + QStringLiteral("/photo/:/transcode"));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("width"), QString::number(width));
+    q.addQueryItem(QStringLiteral("height"), QString::number(height));
+    q.addQueryItem(QStringLiteral("minSize"), QStringLiteral("1"));
+    q.addQueryItem(QStringLiteral("upscale"), QStringLiteral("1"));
+    q.addQueryItem(QStringLiteral("url"), path);
+    if (!token.isEmpty())
+        q.addQueryItem(QStringLiteral("X-Plex-Token"), token);
+    url.setQuery(q);
+    return url.toString(QUrl::FullyEncoded);
+}
+
+QStringList PlexBackend::extractTags(const QJsonArray &arr, int maxCount) {
+    QStringList out;
+    for (const auto &v : arr) {
+        const QString tag = v.toObject()["tag"].toString();
+        if (!tag.isEmpty()) {
+            out.append(tag);
+            if (maxCount > 0 && out.size() >= maxCount) break;
+        }
+    }
+    return out;
 }
 
 QVariantMap PlexBackend::formatItem(const QJsonObject &m) const {
+    QString thumbPath = m["thumb"].toString();
+    if (thumbPath.isEmpty()) thumbPath = m["parentThumb"].toString();
+    if (thumbPath.isEmpty()) thumbPath = m["grandparentThumb"].toString();
+
+    QString artPath = m["art"].toString();
+    if (artPath.isEmpty()) artPath = m["grandparentArt"].toString();
+    if (artPath.isEmpty()) artPath = thumbPath;
+
+    QString videoResolution;
+    int audioChannels = 0;
+    const QJsonArray mediaArr = m["Media"].toArray();
+    if (!mediaArr.isEmpty()) {
+        const QJsonObject firstMedia = mediaArr.first().toObject();
+        videoResolution = firstMedia["videoResolution"].toString();
+        audioChannels = firstMedia["audioChannels"].toInt();
+    }
+
+    const double rating = m.contains("audienceRating")
+        ? m["audienceRating"].toDouble()
+        : m["rating"].toDouble();
+
     return QVariantMap{
         {"ratingKey",              m["ratingKey"].toString()},
         {"guid",                   m["guid"].toString()},
-        {"title",                  m["title"].toString().toUpper()},
-        {"titleSort",              m["titleSort"].toString().toUpper()},
+        {"title",                  m["title"].toString()},
+        {"titleSort",              m["titleSort"].toString()},
         {"editionTitle",           m["editionTitle"].toString()},
         {"year",                   m["year"].toVariant()},
         {"duration",               m["duration"].toInt()},
@@ -888,6 +943,19 @@ QVariantMap PlexBackend::formatItem(const QJsonObject &m) const {
         {"leafCount",              m["leafCount"].toInt()},
         {"viewedLeafCount",        m["viewedLeafCount"].toInt()},
         {"originallyAvailableAt",  m["originallyAvailableAt"].toString()},
+        {"thumbUrl",               photoTranscodeUrl(thumbPath, 640, 480)},
+        {"artUrl",                 photoTranscodeUrl(artPath, 640, 480)},
+        {"contentRating",          m["contentRating"].toString()},
+        {"studio",                 m["studio"].toString()},
+        {"tagline",                m["tagline"].toString()},
+        {"genres",                 extractTags(m["Genre"].toArray(), 6)},
+        {"rating",                 rating},
+        {"directors",              extractTags(m["Director"].toArray(), 4)},
+        {"actors",                 extractTags(m["Role"].toArray(), 8)},
+        {"videoResolution",        videoResolution},
+        {"audioChannels",          audioChannels},
+        {"librarySectionID",       m["librarySectionID"].toVariant().toString()},
+        {"librarySectionTitle",    m["librarySectionTitle"].toString()},
     };
 }
 
@@ -1127,7 +1195,7 @@ void PlexBackend::fetchUsersAndServers(const QString &token) {
                 if (!res["provides"].toString().contains("server")) continue;
                 pending.append({
                     res["clientIdentifier"].toString(),
-                    res["name"].toString().toUpper(),
+                    res["name"].toString(),
                     res["connections"].toArray(),
                     res["accessToken"].toString(token)
                 });
@@ -1493,7 +1561,7 @@ void PlexBackend::load_libraries_impl() {
 
             QVariantList items;
             if (hasCw)
-                items.append(QVariantMap{{"key","continue_watching"},{"title","CONTINUE WATCHING"},
+                items.append(QVariantMap{{"key","continue_watching"},{"title","Continue Watching"},
                                          {"sectionId",QVariant()},{"sectionType",QVariant()}});
 
             for (const auto &sv : sections) {
@@ -1504,14 +1572,14 @@ void PlexBackend::load_libraries_impl() {
                 if (!libEnabled.isEmpty() && !libEnabled[libKey].toBool(true)) continue;
                 items.append(QVariantMap{
                     {"key",         key},
-                    {"title",       s["title"].toString().toUpper()},
+                    {"title",       s["title"].toString()},
                     {"sectionId",   key},
                     {"sectionType", s["type"].toString()},
                 });
             }
 
-            // Probe for a live-TV DVR. When present, inject a synthetic "LIVE TV"
-            // row right after CONTINUE WATCHING (mirrors that synthetic row). The
+            // Probe for a live-TV DVR. When present, inject a synthetic "Live TV"
+            // row right after Continue Watching (mirrors that synthetic row). The
             // emit is deferred into this callback so the row's position is stable.
             QString uri = serverUrl(), token = serverToken();
             bool hadCw = hasCw;
@@ -1528,7 +1596,7 @@ void PlexBackend::load_libraries_impl() {
                 }
                 if (hasLive) {
                     items.insert(hadCw ? 1 : 0, QVariantMap{
-                        {"key","live_tv"},{"title","LIVE TV"},
+                        {"key","live_tv"},{"title","Live TV"},
                         {"sectionId",QVariant()},{"sectionType",QVariant()}});
                 }
                 emit librariesLoaded(items);
@@ -1578,7 +1646,7 @@ void PlexBackend::load_section_hubs(const QString &sectionId) {
             QJsonObject h = hv.toObject();
             if (h["Metadata"].toArray().isEmpty() && h["size"].toInt() == 0) continue;
             result.append(QVariantMap{
-                {"title",   h["title"].toString().toUpper()},
+                {"title",   h["title"].toString()},
                 {"key",     h["key"].toString()},
                 {"hubKey",  h["hubKey"].toString()},
             });
@@ -1645,8 +1713,17 @@ void PlexBackend::load_collections(const QString &sectionId) {
         QVariantList items;
         for (const auto &mv : metadata) {
             QJsonObject m = mv.toObject();
-            items.append(QVariantMap{{"ratingKey",m["ratingKey"].toString()},
-                                     {"title",m["title"].toString().toUpper()},{"type","collection"}});
+            QString thumbPath = m["thumb"].toString();
+            QString artPath   = m["art"].toString(thumbPath);
+            items.append(QVariantMap{
+                {"ratingKey", m["ratingKey"].toString()},
+                {"title",     m["title"].toString()},
+                {"summary",   m["summary"].toString()},
+                {"leafCount", m["childCount"].toInt(m["leafCount"].toInt())},
+                {"thumbUrl",  photoTranscodeUrl(thumbPath, 640, 480)},
+                {"artUrl",    photoTranscodeUrl(artPath, 640, 480)},
+                {"type",      "collection"},
+            });
         }
         emit collectionsLoaded(items);
     });
@@ -1689,8 +1766,17 @@ void PlexBackend::load_playlists(const QString &sectionId) {
         QVariantList items;
         for (const auto &mv : metadata) {
             QJsonObject m = mv.toObject();
-            items.append(QVariantMap{{"ratingKey",m["ratingKey"].toString()},
-                                     {"title",m["title"].toString().toUpper()},{"type","playlist"}});
+            QString thumbPath = m["composite"].toString(m["thumb"].toString());
+            items.append(QVariantMap{
+                {"ratingKey", m["ratingKey"].toString()},
+                {"title",     m["title"].toString()},
+                {"summary",   m["summary"].toString()},
+                {"leafCount", m["leafCount"].toInt()},
+                {"duration",  m["duration"].toInt()},
+                {"thumbUrl",  photoTranscodeUrl(thumbPath, 640, 480)},
+                {"artUrl",    photoTranscodeUrl(thumbPath, 640, 480)},
+                {"type",      "playlist"},
+            });
         }
         emit playlistsLoaded(items);
     });
@@ -1733,7 +1819,7 @@ void PlexBackend::load_categories(const QString &sectionId) {
             QJsonObject f = fv.toObject();
             items.append(QVariantMap{
                 {"key",        f["filter"].toString()},
-                {"title",      f["title"].toString().toUpper()},
+                {"title",      f["title"].toString()},
                 {"sectionId",  sectionId},
                 {"filterType", f["filterType"].toString("string")},
             });
@@ -1782,7 +1868,7 @@ void PlexBackend::load_category_items(const QString &sectionId, const QString &f
                 QJsonObject d = dv.toObject();
                 items.append(QVariantMap{
                     {"ratingKey", d["key"].toString()},
-                    {"title",     d["title"].toString().toUpper()},
+                    {"title",     d["title"].toString()},
                     {"year",      QVariant()},
                     {"duration",  QVariant()},
                     {"viewOffset",0},
@@ -1829,7 +1915,7 @@ void PlexBackend::load_folder(const QString &sectionId, const QString &folderKey
             QString key = d["key"].toString();
             if (key.isEmpty()) return;
             items.append(QVariantMap{
-                {"title",     d["title"].toString().toUpper()},
+                {"title",     d["title"].toString()},
                 {"type",      "folder"},
                 {"folderKey", key},
                 {"sectionId", sectionId},
@@ -1952,9 +2038,9 @@ QVariantMap PlexBackend::buildItemDetail(const QJsonObject &meta) const {
 
     QVariantList audioStreams;
     QVariantList subtitleStreams;
-    // The "OFF" pseudo-stream uses an empty language so subtitles-off carry-over
+    // The "Off" pseudo-stream uses an empty language so subtitles-off carry-over
     // is matched by the Player via its explicit "__off__" sentinel, not by language.
-    subtitleStreams.append(QVariantMap{{"id","0"},{"displayTitle","OFF"},
+    subtitleStreams.append(QVariantMap{{"id","0"},{"displayTitle","Off"},
                                        {"language",""},
                                        {"selected",false},{"imageSubtitle",false}});
     QString selectedAudio, selectedSubtitle = "0";
@@ -1964,7 +2050,7 @@ QVariantMap PlexBackend::buildItemDetail(const QJsonObject &meta) const {
         QJsonObject s = sv.toObject();
         int st  = s["streamType"].toInt();
         QString sid   = QString::number(s["id"].toInt());
-        QString title = s["displayTitle"].toString(s["language"].toString("UNKNOWN")).toUpper();
+        QString title = s["displayTitle"].toString(s["language"].toString("Unknown"));
         // Prefer the ISO language code (stable across episodes); fall back to the
         // human-readable language name. Used for audio/subtitle carry-over matching.
         QString lang  = s["languageCode"].toString(s["language"].toString()).toLower();
@@ -2009,10 +2095,22 @@ QVariantMap PlexBackend::buildItemDetail(const QJsonObject &meta) const {
         });
     }
 
+    QString thumbPath = meta["thumb"].toString();
+    if (thumbPath.isEmpty()) thumbPath = meta["parentThumb"].toString();
+    if (thumbPath.isEmpty()) thumbPath = meta["grandparentThumb"].toString();
+
+    QString artPath = meta["art"].toString();
+    if (artPath.isEmpty()) artPath = meta["grandparentArt"].toString();
+    if (artPath.isEmpty()) artPath = thumbPath;
+
+    const double rating = meta.contains("audienceRating")
+        ? meta["audienceRating"].toDouble()
+        : meta["rating"].toDouble();
+
     return QVariantMap{
         {"ratingKey",        meta["ratingKey"].toString()},
         {"guid",             meta["guid"].toString()},
-        {"title",            meta["title"].toString().toUpper()},
+        {"title",            meta["title"].toString()},
         {"editionTitle",     meta["editionTitle"].toString()},
         {"year",             meta["year"].toVariant()},
         {"duration",         duration},
@@ -2034,7 +2132,21 @@ QVariantMap PlexBackend::buildItemDetail(const QJsonObject &meta) const {
         {"parentTitle",      meta["parentTitle"].toString()},
         {"parentYear",       meta["parentYear"].toVariant()},
         {"grandparentRatingKey", meta["grandparentRatingKey"].toString()},
+        {"originallyAvailableAt", meta["originallyAvailableAt"].toString()},
         {"markers",          markers},
+        {"thumbUrl",         photoTranscodeUrl(thumbPath, 640, 480)},
+        {"artUrl",           photoTranscodeUrl(artPath, 640, 480)},
+        {"contentRating",    meta["contentRating"].toString()},
+        {"studio",           meta["studio"].toString()},
+        {"tagline",          meta["tagline"].toString()},
+        {"genres",           extractTags(meta["Genre"].toArray(), 6)},
+        {"rating",           rating},
+        {"directors",        extractTags(meta["Director"].toArray(), 4)},
+        {"actors",           extractTags(meta["Role"].toArray(), 8)},
+        {"videoResolution",  media["videoResolution"].toString()},
+        {"audioChannels",    media["audioChannels"].toInt()},
+        {"librarySectionID", meta["librarySectionID"].toVariant().toString()},
+        {"librarySectionTitle", meta["librarySectionTitle"].toString()},
     };
 }
 
@@ -2126,19 +2238,26 @@ void PlexBackend::load_extras(const QString &ratingKey) {
             QVariantMap detail = buildItemDetail(meta);
             if (detail.isEmpty()) continue; // metadata-only extra, nothing playable
 
-            // "behindTheScenes" → "BEHIND THE SCENES". Plex's own UI shortens
+            // "behindTheScenes" → "Behind The Scenes". Plex's own UI shortens
             // the raw "sceneOrSample" subtype to just "Scene"; match that.
             QString subtype = meta["subtype"].toString();
             QString label;
             if (subtype == "sceneOrSample") {
-                label = QStringLiteral("SCENE");
+                label = QStringLiteral("Scene");
             } else {
-                for (const QChar &c : subtype) {
-                    if (c.isUpper() && !label.isEmpty()) label += ' ';
-                    label += c.toUpper();
+                for (int ci = 0; ci < subtype.size(); ++ci) {
+                    const QChar c = subtype.at(ci);
+                    if (ci == 0) {
+                        label += c.toUpper();
+                    } else if (c.isUpper()) {
+                        label += ' ';
+                        label += c;
+                    } else {
+                        label += c;
+                    }
                 }
             }
-            detail["extraTypeLabel"] = label.isEmpty() ? QStringLiteral("EXTRA") : label;
+            detail["extraTypeLabel"] = label.isEmpty() ? QStringLiteral("Extra") : label;
             items.append(detail);
         }
         emit extrasLoaded(items);
@@ -2807,10 +2926,14 @@ void PlexBackend::load_live_channels() {
                     if (id.isEmpty()) continue;
                     QString number = c["vcn"].toString();
                     QString name   = c["title"].toString(c["callSign"].toString());
+                    QString callSign = c["callSign"].toString();
+                    QString thumb = c["thumb"].toString();
                     channels.append(QVariantMap{
                         {"channelId", id},
                         {"number",    number},
-                        {"title",     name.toUpper()},
+                        {"title",     name},
+                        {"callSign",  callSign},
+                        {"thumbUrl",  photoTranscodeUrl(thumb, 640, 480)},
                     });
                 }
                 if (channels.isEmpty())
@@ -3044,7 +3167,7 @@ void PlexBackend::getLibraries() {
                 if (!kSupportedLibraryTypes.contains(s["type"].toString())) continue;
                 QString key = s["key"].toString();
                 QString id = machineId.isEmpty() ? key : machineId + "_" + key;
-                options.append(QVariantMap{{"id",id},{"label",s["title"].toString().toUpper()}});
+                options.append(QVariantMap{{"id",id},{"label",s["title"].toString()}});
             }
         }
         emit dynamicOptionsReady("libraries", options);
@@ -3162,4 +3285,640 @@ void PlexBackend::reauth_select_user(const QString &userId, const QString &pin) 
         saveConfig(cfg);
         emit authSuccess();
     });
+}
+
+// ---------------------------------------------------------------------------
+// Comcast On Demand browse & search endpoints
+// ---------------------------------------------------------------------------
+
+void PlexBackend::fetchEnabledSections(
+        const QSet<QString> &allowedTypes,
+        std::function<void(const QList<QPair<QString, QPair<QString, QString>>> &)> callback) {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { callback({}); return; }
+
+    auto *reply = plexGet(QUrl(uri + "/library/sections"), token);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, allowedTypes, callback]() {
+        reply->deleteLater();
+        QList<QPair<QString, QPair<QString, QString>>> out;
+        if (reply->error() != QNetworkReply::NoError) {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                handle498([this, allowedTypes, callback]{ fetchEnabledSections(allowedTypes, callback); });
+                return;
+            }
+            callback(out);
+            return;
+        }
+        const QJsonArray sections = QJsonDocument::fromJson(reply->readAll())
+                                    .object()["MediaContainer"].toObject()["Directory"].toArray();
+        const QString machineId = loadAuth()["active_server_machine_id"].toString();
+        const QJsonObject libEnabled = loadConfig()["modules"].toObject()
+                                       ["com.240mp.plex"].toObject()["libraries"].toObject();
+        for (const auto &sv : sections) {
+            const QJsonObject s = sv.toObject();
+            const QString type = s["type"].toString();
+            if (!kSupportedLibraryTypes.contains(type)) continue;
+            if (!allowedTypes.isEmpty() && !allowedTypes.contains(type)) continue;
+            const QString key = s["key"].toString();
+            const QString libKey = machineId.isEmpty() ? key : machineId + "_" + key;
+            if (!libEnabled.isEmpty() && !libEnabled[libKey].toBool(true)) continue;
+            out.append({key, {s["title"].toString(), type}});
+        }
+        callback(out);
+    });
+}
+
+void PlexBackend::load_unwatched(const QString &sectionId) {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit errorOccurred("No server configured"); return; }
+    QUrl url(uri + "/library/sections/" + sectionId + "/unwatched");
+    QUrlQuery q;
+    q.addQueryItem("sort", "titleSort");
+    url.setQuery(q);
+    auto *reply = plexGet(url, token);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, sectionId]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                handle498([this, sectionId]{ load_unwatched(sectionId); }); return;
+            }
+            emit errorOccurred("Load unwatched failed: " + reply->errorString()); return;
+        }
+        const QJsonArray metadata = QJsonDocument::fromJson(reply->readAll())
+                                    .object()["MediaContainer"].toObject()["Metadata"].toArray();
+        QVariantList items;
+        for (const auto &mv : metadata) items.append(formatItem(mv.toObject()));
+        flattenSeasons(items, [this](const QVariantList &flat) { emit itemsLoaded(flat); });
+    });
+}
+
+void PlexBackend::search_plex(const QString &query) {
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) {
+        emit searchResultsLoaded(QVariantList{});
+        return;
+    }
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit errorOccurred("No server configured"); return; }
+
+    QUrl url(uri + "/hubs/search");
+    QUrlQuery q;
+    q.addQueryItem("query", trimmed);
+    q.addQueryItem("limit", "40");
+    url.setQuery(q);
+
+    auto *reply = plexGet(url, token);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, trimmed]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                handle498([this, trimmed]{ search_plex(trimmed); }); return;
+            }
+            emit errorOccurred("Search failed: " + reply->errorString()); return;
+        }
+        static const QSet<QString> kPlayableTypes = {"movie", "show", "episode", "clip"};
+        const QJsonArray hubs = QJsonDocument::fromJson(reply->readAll())
+                                .object()["MediaContainer"].toObject()["Hub"].toArray();
+        QVariantList items;
+        QSet<QString> seen;
+        for (const auto &hv : hubs) {
+            const QJsonObject hub = hv.toObject();
+            const QString hubType = hub["type"].toString();
+            if (!hubType.isEmpty() && !kPlayableTypes.contains(hubType)) continue;
+            for (const auto &mv : hub["Metadata"].toArray()) {
+                const QJsonObject m = mv.toObject();
+                const QString mType = m["type"].toString();
+                if (!kPlayableTypes.contains(mType)) continue;
+                const QString rk = m["ratingKey"].toString();
+                if (rk.isEmpty() || seen.contains(rk)) continue;
+                seen.insert(rk);
+                items.append(formatItem(m));
+            }
+        }
+        emit searchResultsLoaded(items);
+    });
+}
+
+void PlexBackend::load_featured() {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit featuredLoaded(QVariantList{}); return; }
+
+    auto *cwItems = new QVariantList();
+    auto *raItems = new QVariantList();
+    auto *remaining = new int(2);
+
+    auto finish = [this, cwItems, raItems, remaining]() {
+        if (--(*remaining) > 0) return;
+        QVariantList merged;
+        QSet<QString> seen;
+        auto addList = [&merged, &seen](const QVariantList &src) {
+            for (const auto &v : src) {
+                const QVariantMap m = v.toMap();
+                const QString rk = m["ratingKey"].toString();
+                if (!rk.isEmpty() && seen.contains(rk)) continue;
+                if (m["artUrl"].toString().isEmpty() && m["thumbUrl"].toString().isEmpty()) continue;
+                if (!rk.isEmpty()) seen.insert(rk);
+                merged.append(m);
+                if (merged.size() >= 14) break;
+            }
+        };
+        addList(*cwItems);
+        addList(*raItems);
+        emit featuredLoaded(merged);
+        delete cwItems;
+        delete raItems;
+        delete remaining;
+    };
+
+    QUrl cwUrl(uri + "/hubs/continueWatching");
+    QUrlQuery cwq; cwq.addQueryItem("limit", "8"); cwUrl.setQuery(cwq);
+    auto *cwReply = plexGet(cwUrl, token);
+    connect(cwReply, &QNetworkReply::finished, this, [this, cwReply, cwItems, finish]() {
+        cwReply->deleteLater();
+        if (cwReply->error() == QNetworkReply::NoError) {
+            const QJsonArray hubs = QJsonDocument::fromJson(cwReply->readAll())
+                                    .object()["MediaContainer"].toObject()["Hub"].toArray();
+            for (const auto &hv : hubs) {
+                for (const auto &mv : hv.toObject()["Metadata"].toArray())
+                    cwItems->append(formatItem(mv.toObject()));
+            }
+        }
+        finish();
+    });
+
+    QUrl raUrl(uri + "/library/recentlyAdded");
+    QUrlQuery raq; raq.addQueryItem("X-Plex-Container-Size", "12"); raUrl.setQuery(raq);
+    auto *raReply = plexGet(raUrl, token);
+    connect(raReply, &QNetworkReply::finished, this, [this, raReply, raItems, finish]() {
+        raReply->deleteLater();
+        if (raReply->error() == QNetworkReply::NoError) {
+            const QJsonArray meta = QJsonDocument::fromJson(raReply->readAll())
+                                    .object()["MediaContainer"].toObject()["Metadata"].toArray();
+            for (const auto &mv : meta) raItems->append(formatItem(mv.toObject()));
+        }
+        finish();
+    });
+}
+
+void PlexBackend::load_recently_added() {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit errorOccurred("No server configured"); return; }
+
+    QUrl url(uri + "/library/recentlyAdded");
+    QUrlQuery q;
+    q.addQueryItem("X-Plex-Container-Size", "50");
+    url.setQuery(q);
+
+    auto *reply = plexGet(url, token);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                handle498([this]{ load_recently_added(); }); return;
+            }
+            emit errorOccurred("Load recently added failed: " + reply->errorString()); return;
+        }
+        const QJsonArray meta = QJsonDocument::fromJson(reply->readAll())
+                                .object()["MediaContainer"].toObject()["Metadata"].toArray();
+        QVariantList items;
+        for (const auto &mv : meta) items.append(formatItem(mv.toObject()));
+        flattenSeasons(items, [this](const QVariantList &flat) { emit itemsLoaded(flat); });
+    });
+}
+
+static bool isHdResolution(const QJsonObject &m) {
+    const QJsonArray mediaArr = m["Media"].toArray();
+    for (const auto &mv : mediaArr) {
+        const QJsonObject media = mv.toObject();
+        const QString res = media["videoResolution"].toString().toLower();
+        if (res == QLatin1String("720") || res == QLatin1String("1080")
+            || res == QLatin1String("4k") || res == QLatin1String("2160")
+            || res == QLatin1String("8k"))
+            return true;
+        if (media["height"].toInt() >= 720)
+            return true;
+    }
+    return false;
+}
+
+void PlexBackend::load_hd_items() {
+    fetchEnabledSections({"movie", "show"}, [this](const QList<QPair<QString, QPair<QString, QString>>> &sections) {
+        if (sections.isEmpty()) { emit itemsLoaded(QVariantList{}); return; }
+        const QString uri = serverUrl(), token = serverToken();
+        auto *collected = new QVariantList();
+        auto *seen = new QSet<QString>();
+        auto *remaining = new int(sections.size());
+
+        for (const auto &sec : sections) {
+            const QString secId = sec.first;
+            const QString secType = sec.second.second;
+            QUrl url(uri + "/library/sections/" + secId + "/all");
+            QUrlQuery q;
+            if (secType == QLatin1String("show")) {
+                q.addQueryItem("type", "4"); // episodes carry Media/videoResolution
+                q.addQueryItem("sort", "addedAt:desc");
+                q.addQueryItem("X-Plex-Container-Size", "80");
+            } else {
+                q.addQueryItem("sort", "titleSort");
+            }
+            url.setQuery(q);
+            auto *reply = plexGet(url, token);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, collected, seen, remaining]() {
+                reply->deleteLater();
+                if (reply->error() == QNetworkReply::NoError) {
+                    const QJsonArray meta = QJsonDocument::fromJson(reply->readAll())
+                                            .object()["MediaContainer"].toObject()["Metadata"].toArray();
+                    for (const auto &mv : meta) {
+                        const QJsonObject m = mv.toObject();
+                        if (!isHdResolution(m)) continue;
+                        const QString rk = m["ratingKey"].toString();
+                        if (rk.isEmpty() || seen->contains(rk)) continue;
+                        seen->insert(rk);
+                        collected->append(formatItem(m));
+                    }
+                }
+                if (--(*remaining) == 0) {
+                    std::sort(collected->begin(), collected->end(), [](const QVariant &a, const QVariant &b) {
+                        return a.toMap()["title"].toString().compare(
+                            b.toMap()["title"].toString(), Qt::CaseInsensitive) < 0;
+                    });
+                    emit itemsLoaded(*collected);
+                    delete collected;
+                    delete seen;
+                    delete remaining;
+                }
+            });
+        }
+    });
+}
+
+static bool isKidsMatch(const QJsonObject &m) {
+    static const QSet<QString> kKidsGenres = {
+        "animation", "family", "children", "kids", "anime", "cartoons"
+    };
+    static const QSet<QString> kKidsRatings = {
+        "g", "pg", "tv-y", "tv-y7", "tv-y7-fv", "tv-g", "tv-pg"
+    };
+    for (const auto &gv : m["Genre"].toArray()) {
+        if (kKidsGenres.contains(gv.toObject()["tag"].toString().toLower()))
+            return true;
+    }
+    const QString rating = m["contentRating"].toString().toLower();
+    if (!rating.isEmpty() && kKidsRatings.contains(rating))
+        return true;
+    return false;
+}
+
+void PlexBackend::load_kids_items() {
+    fetchEnabledSections({"movie", "show"}, [this](const QList<QPair<QString, QPair<QString, QString>>> &sections) {
+        if (sections.isEmpty()) { emit itemsLoaded(QVariantList{}); return; }
+        const QString uri = serverUrl(), token = serverToken();
+        auto *collected = new QVariantList();
+        auto *seen = new QSet<QString>();
+        auto *remaining = new int(sections.size());
+
+        for (const auto &sec : sections) {
+            const QString secId = sec.first;
+            const QString secTitleLower = sec.second.first.toLower();
+            const bool wholeKidsLib = secTitleLower.contains("kid")
+                                   || secTitleLower.contains("family")
+                                   || secTitleLower.contains("cartoon")
+                                   || secTitleLower.contains("animation")
+                                   || secTitleLower.contains("disney");
+            QUrl url(uri + "/library/sections/" + secId + "/all");
+            QUrlQuery q;
+            q.addQueryItem("sort", "titleSort");
+            url.setQuery(q);
+            auto *reply = plexGet(url, token);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, wholeKidsLib, collected, seen, remaining]() {
+                reply->deleteLater();
+                if (reply->error() == QNetworkReply::NoError) {
+                    const QJsonArray meta = QJsonDocument::fromJson(reply->readAll())
+                                            .object()["MediaContainer"].toObject()["Metadata"].toArray();
+                    for (const auto &mv : meta) {
+                        const QJsonObject m = mv.toObject();
+                        if (!wholeKidsLib && !isKidsMatch(m)) continue;
+                        const QString rk = m["ratingKey"].toString();
+                        if (rk.isEmpty() || seen->contains(rk)) continue;
+                        seen->insert(rk);
+                        collected->append(formatItem(m));
+                    }
+                }
+                if (--(*remaining) == 0) {
+                    std::sort(collected->begin(), collected->end(), [](const QVariant &a, const QVariant &b) {
+                        return a.toMap()["title"].toString().compare(
+                            b.toMap()["title"].toString(), Qt::CaseInsensitive) < 0;
+                    });
+                    emit itemsLoaded(*collected);
+                    delete collected;
+                    delete seen;
+                    delete remaining;
+                }
+            });
+        }
+    });
+}
+
+void PlexBackend::load_studios(const QString &sectionId) {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit errorOccurred("No server configured"); return; }
+
+    if (!sectionId.isEmpty()) {
+        auto *reply = plexGet(QUrl(uri + "/library/sections/" + sectionId + "/studio"), token);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, sectionId]() {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError) {
+                if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                    handle498([this, sectionId]{ load_studios(sectionId); }); return;
+                }
+                emit errorOccurred("Load studios failed: " + reply->errorString()); return;
+            }
+            const QJsonArray dirs = QJsonDocument::fromJson(reply->readAll())
+                                    .object()["MediaContainer"].toObject()["Directory"].toArray();
+            QVariantList items;
+            for (const auto &dv : dirs) {
+                const QJsonObject d = dv.toObject();
+                items.append(QVariantMap{
+                    {"ratingKey",  d["key"].toString()},
+                    {"key",        d["key"].toString()},
+                    {"title",      d["title"].toString()},
+                    {"type",       "studio_item"},
+                    {"_filterKey", "studio"},
+                    {"_sectionId", sectionId},
+                });
+            }
+            emit categoriesLoaded(items);
+        });
+        return;
+    }
+
+    fetchEnabledSections({"movie", "show"}, [this, uri, token](const QList<QPair<QString, QPair<QString, QString>>> &sections) {
+        if (sections.isEmpty()) { emit categoriesLoaded(QVariantList{}); return; }
+        auto *collected = new QVariantList();
+        auto *seen = new QSet<QString>();
+        auto *remaining = new int(sections.size());
+
+        for (const auto &sec : sections) {
+            const QString secId = sec.first;
+            const QString secTitle = sec.second.first;
+            auto *reply = plexGet(QUrl(uri + "/library/sections/" + secId + "/studio"), token);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, secId, secTitle, collected, seen, remaining]() {
+                reply->deleteLater();
+                if (reply->error() == QNetworkReply::NoError) {
+                    const QJsonArray dirs = QJsonDocument::fromJson(reply->readAll())
+                                            .object()["MediaContainer"].toObject()["Directory"].toArray();
+                    for (const auto &dv : dirs) {
+                        const QJsonObject d = dv.toObject();
+                        const QString title = d["title"].toString();
+                        const QString dedup = secId + ":" + d["key"].toString();
+                        if (title.isEmpty() || seen->contains(dedup)) continue;
+                        seen->insert(dedup);
+                        collected->append(QVariantMap{
+                            {"ratingKey",           d["key"].toString()},
+                            {"key",                 d["key"].toString()},
+                            {"title",               title},
+                            {"librarySectionTitle", secTitle},
+                            {"type",                "studio_item"},
+                            {"_filterKey",          "studio"},
+                            {"_sectionId",          secId},
+                        });
+                    }
+                }
+                if (--(*remaining) == 0) {
+                    std::sort(collected->begin(), collected->end(), [](const QVariant &a, const QVariant &b) {
+                        return a.toMap()["title"].toString().compare(
+                            b.toMap()["title"].toString(), Qt::CaseInsensitive) < 0;
+                    });
+                    emit categoriesLoaded(*collected);
+                    delete collected;
+                    delete seen;
+                    delete remaining;
+                }
+            });
+        }
+    });
+}
+
+void PlexBackend::load_studio_items(const QString &sectionId, const QString &studioKey) {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit errorOccurred("No server configured"); return; }
+
+    QUrl url(uri + "/library/sections/" + sectionId + "/all");
+    QUrlQuery q;
+    q.addQueryItem("studio", studioKey);
+    q.addQueryItem("sort", "titleSort");
+    url.setQuery(q);
+
+    auto *reply = plexGet(url, token);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, sectionId, studioKey]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                handle498([this, sectionId, studioKey]{ load_studio_items(sectionId, studioKey); }); return;
+            }
+            emit errorOccurred("Load studio items failed: " + reply->errorString()); return;
+        }
+        const QJsonArray metadata = QJsonDocument::fromJson(reply->readAll())
+                                    .object()["MediaContainer"].toObject()["Metadata"].toArray();
+        QVariantList items;
+        for (const auto &mv : metadata) items.append(formatItem(mv.toObject()));
+        flattenSeasons(items, [this](const QVariantList &flat) { emit itemsLoaded(flat); });
+    });
+}
+
+void PlexBackend::load_all_genres() {
+    const QString uri = serverUrl(), token = serverToken();
+    fetchEnabledSections({"movie", "show"}, [this, uri, token](const QList<QPair<QString, QPair<QString, QString>>> &sections) {
+        if (sections.isEmpty()) { emit categoriesLoaded(QVariantList{}); return; }
+        auto *collected = new QVariantList();
+        auto *remaining = new int(sections.size());
+
+        for (const auto &sec : sections) {
+            const QString secId = sec.first;
+            const QString secTitle = sec.second.first;
+            auto *reply = plexGet(QUrl(uri + "/library/sections/" + secId + "/genre"), token);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, secId, secTitle, collected, remaining]() {
+                reply->deleteLater();
+                if (reply->error() == QNetworkReply::NoError) {
+                    const QJsonArray dirs = QJsonDocument::fromJson(reply->readAll())
+                                            .object()["MediaContainer"].toObject()["Directory"].toArray();
+                    for (const auto &dv : dirs) {
+                        const QJsonObject d = dv.toObject();
+                        const QString title = d["title"].toString();
+                        if (title.isEmpty()) continue;
+                        collected->append(QVariantMap{
+                            {"ratingKey",           d["key"].toString()},
+                            {"key",                 d["key"].toString()},
+                            {"title",               title},
+                            {"librarySectionTitle", secTitle},
+                            {"type",                "genre_item"},
+                            {"_filterKey",          "genre"},
+                            {"_sectionId",          secId},
+                        });
+                    }
+                }
+                if (--(*remaining) == 0) {
+                    std::sort(collected->begin(), collected->end(), [](const QVariant &a, const QVariant &b) {
+                        const int cmp = a.toMap()["title"].toString().compare(
+                            b.toMap()["title"].toString(), Qt::CaseInsensitive);
+                        if (cmp != 0) return cmp < 0;
+                        return a.toMap()["librarySectionTitle"].toString().compare(
+                            b.toMap()["librarySectionTitle"].toString(), Qt::CaseInsensitive) < 0;
+                    });
+                    emit categoriesLoaded(*collected);
+                    delete collected;
+                    delete remaining;
+                }
+            });
+        }
+    });
+}
+
+void PlexBackend::load_all_collections() {
+    const QString uri = serverUrl(), token = serverToken();
+    fetchEnabledSections({"movie", "show", "clip"}, [this, uri, token](const QList<QPair<QString, QPair<QString, QString>>> &sections) {
+        if (sections.isEmpty()) { emit collectionsLoaded(QVariantList{}); return; }
+        auto *collected = new QVariantList();
+        auto *seen = new QSet<QString>();
+        auto *remaining = new int(sections.size());
+
+        for (const auto &sec : sections) {
+            const QString secId = sec.first;
+            const QString secTitle = sec.second.first;
+            auto *reply = plexGet(QUrl(uri + "/library/sections/" + secId + "/collections"), token);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, secTitle, collected, seen, remaining]() {
+                reply->deleteLater();
+                if (reply->error() == QNetworkReply::NoError) {
+                    const QJsonArray meta = QJsonDocument::fromJson(reply->readAll())
+                                            .object()["MediaContainer"].toObject()["Metadata"].toArray();
+                    for (const auto &mv : meta) {
+                        const QJsonObject m = mv.toObject();
+                        const QString rk = m["ratingKey"].toString();
+                        if (rk.isEmpty() || seen->contains(rk)) continue;
+                        seen->insert(rk);
+                        const QString thumbPath = m["thumb"].toString();
+                        const QString artPath = m["art"].toString(thumbPath);
+                        collected->append(QVariantMap{
+                            {"ratingKey",           rk},
+                            {"title",               m["title"].toString()},
+                            {"summary",             m["summary"].toString()},
+                            {"leafCount",           m["childCount"].toInt(m["leafCount"].toInt())},
+                            {"librarySectionTitle", secTitle},
+                            {"thumbUrl",            photoTranscodeUrl(thumbPath, 640, 480)},
+                            {"artUrl",              photoTranscodeUrl(artPath, 640, 480)},
+                            {"type",                "collection"},
+                        });
+                    }
+                }
+                if (--(*remaining) == 0) {
+                    std::sort(collected->begin(), collected->end(), [](const QVariant &a, const QVariant &b) {
+                        return a.toMap()["title"].toString().compare(
+                            b.toMap()["title"].toString(), Qt::CaseInsensitive) < 0;
+                    });
+                    emit collectionsLoaded(*collected);
+                    delete collected;
+                    delete seen;
+                    delete remaining;
+                }
+            });
+        }
+    });
+}
+
+void PlexBackend::load_all_playlists() {
+    const QString uri = serverUrl(), token = serverToken();
+    if (uri.isEmpty()) { emit errorOccurred("No server configured"); return; }
+
+    QUrl url(uri + "/playlists");
+    QUrlQuery q;
+    q.addQueryItem("playlistType", "video");
+    url.setQuery(q);
+    auto *reply = plexGet(url, token);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 498) {
+                handle498([this]{ load_all_playlists(); }); return;
+            }
+            emit errorOccurred("Load playlists failed: " + reply->errorString()); return;
+        }
+        const QJsonArray metadata = QJsonDocument::fromJson(reply->readAll())
+                                    .object()["MediaContainer"].toObject()["Metadata"].toArray();
+        QVariantList items;
+        for (const auto &mv : metadata) {
+            const QJsonObject m = mv.toObject();
+            const QString thumbPath = m["composite"].toString(m["thumb"].toString());
+            items.append(QVariantMap{
+                {"ratingKey", m["ratingKey"].toString()},
+                {"title",     m["title"].toString()},
+                {"summary",   m["summary"].toString()},
+                {"leafCount", m["leafCount"].toInt()},
+                {"duration",  m["duration"].toInt()},
+                {"thumbUrl",  photoTranscodeUrl(thumbPath, 640, 480)},
+                {"artUrl",    photoTranscodeUrl(thumbPath, 640, 480)},
+                {"type",      "playlist"},
+            });
+        }
+        emit playlistsLoaded(items);
+    });
+}
+
+QStringList PlexBackend::get_saved_searches() const {
+    const QJsonObject cfg = loadConfig();
+    const QJsonArray arr = cfg["modules"].toObject()
+                           ["com.240mp.plex"].toObject()
+                           ["saved_searches"].toArray();
+    QStringList out;
+    for (const auto &v : arr) {
+        const QString s = v.toString().trimmed();
+        if (!s.isEmpty()) out.append(s);
+    }
+    return out;
+}
+
+void PlexBackend::save_search(const QString &query) {
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) return;
+
+    QJsonObject cfg = loadConfig();
+    QJsonObject mods = cfg["modules"].toObject();
+    QJsonObject plexCfg = mods["com.240mp.plex"].toObject();
+
+    QStringList list;
+    list.append(trimmed);
+    for (const auto &v : plexCfg["saved_searches"].toArray()) {
+        const QString existing = v.toString().trimmed();
+        if (!existing.isEmpty() && existing.compare(trimmed, Qt::CaseInsensitive) != 0)
+            list.append(existing);
+    }
+    while (list.size() > 20) list.removeLast();
+
+    QJsonArray out;
+    for (const QString &s : list) out.append(s);
+    plexCfg["saved_searches"] = out;
+    mods["com.240mp.plex"] = plexCfg;
+    cfg["modules"] = mods;
+    saveConfig(cfg);
+    emit savedSearchesChanged();
+}
+
+void PlexBackend::delete_search(const QString &query) {
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) return;
+
+    QJsonObject cfg = loadConfig();
+    QJsonObject mods = cfg["modules"].toObject();
+    QJsonObject plexCfg = mods["com.240mp.plex"].toObject();
+
+    QJsonArray out;
+    for (const auto &v : plexCfg["saved_searches"].toArray()) {
+        const QString existing = v.toString().trimmed();
+        if (!existing.isEmpty() && existing.compare(trimmed, Qt::CaseInsensitive) != 0)
+            out.append(existing);
+    }
+    plexCfg["saved_searches"] = out;
+    mods["com.240mp.plex"] = plexCfg;
+    cfg["modules"] = mods;
+    saveConfig(cfg);
+    emit savedSearchesChanged();
 }

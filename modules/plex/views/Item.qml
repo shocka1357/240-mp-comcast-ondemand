@@ -1,6 +1,8 @@
 import QtQuick
 import Components
+import "../components"
 
+// Comcast On Demand Program Info / Watch screen for movies & episodes.
 FocusScope {
     id: detailRoot
 
@@ -10,26 +12,28 @@ FocusScope {
     signal navigateTo(string path, var params, var listState)
     signal goBack()
 
-    property var item: navParams.item || {}
-    property string libraryName: navParams.libraryName || ""
+    property var item: navParams.item || ({})
+    property string libraryName: navParams.libraryName || "On Demand"
 
-    // Loaded detail from backend
     property var detail: null
-
-    // Extras attached to this item (trailers, deleted scenes, …)
     property var extras: []
     readonly property bool hasExtras: extras.length > 0
-
-    // Displayed name — also used as the Extras view's header subtitle
-    // The show's year, for naming an episode's NFC card. An episode's own "year"
-    // is its air year and Plex sends no grandparentYear, so this is fetched (see
-    // showYearRequest below). 0 until it arrives, or if the lookup fails.
     property int showYear: 0
 
-    // Name written on an NFC card for this item. Both carry the year, so two
-    // items sharing a title — Dune 1984 / Dune 2021, or a show remade decades
-    // later — read apart on disk; episodes are additionally qualified by
-    // season/episode number.
+    property bool isLaunching: false
+    property string pendingStartMode: "" // "resume" | "beginning" | ""
+    property int audioIdx: 0
+    property int subtitleIdx: 0
+    property string sessionId: newSessionId()
+
+    readonly property var activeItem: detail || item
+
+    readonly property string displayName: {
+        var base = (activeItem.type === "episode" && activeItem.grandparentTitle)
+                   ? activeItem.grandparentTitle : (activeItem.title || "")
+        return activeItem.editionTitle ? base + " (" + activeItem.editionTitle + ")" : base
+    }
+
     function cardName() {
         var d = detail || item
         if (item.type === "episode") {
@@ -45,65 +49,11 @@ FocusScope {
         return yr ? displayName + " (" + yr + ")" : displayName
     }
 
-    // Ask for the show's year only when a card could actually be written — it
-    // costs a request, and nothing else on this screen uses it. The tap that
-    // follows takes seconds, so the answer is always in hand before the write.
     function showYearRequest() {
         if (item.type !== "episode" || showYear || !cardWriter.available) return
-        var key = item.grandparentRatingKey
-                  || (detail ? detail.grandparentRatingKey : "")
+        var key = item.grandparentRatingKey || (detail ? detail.grandparentRatingKey : "")
         if (key) plexBackend.load_show_year(key)
     }
-
-    readonly property string displayName: {
-        var base = (item.type === "episode" && item.grandparentTitle)
-                   ? item.grandparentTitle : item.title
-        return item.editionTitle ? base + " (" + item.editionTitle + ")" : base
-    }
-
-    // Focus rows: 0=play button, 1=extras (when hasExtras), 4=write NFC card
-    // (when a reader is present), 2=audio, 3=subtitles.
-    //
-    // The NFC row is 4, not 2, deliberately: stepFocus walks activeRows() by
-    // array position, so visual order comes from the array, not the values.
-    // Renumbering audio/subtitles to make room would break the saved-focus
-    // restores that compare against literal row numbers (onExtrasLoaded below,
-    // and the { focusRow: 1 } Extras.qml passes back).
-    property int focusRow: 0
-
-    // Ordered list of currently reachable focus rows
-    function activeRows() {
-        var rows = [0]
-        if (hasExtras) rows.push(1)
-        if (cardWriter.available) rows.push(4)
-        if (detail && detail.audioStreams && detail.audioStreams.length > 0) rows.push(2)
-        if (detail && detail.subtitleStreams && detail.subtitleStreams.length > 1) rows.push(3)
-        return rows
-    }
-
-    function stepFocus(dir) {
-        var rows = activeRows()
-        var i = rows.indexOf(focusRow)
-        if (i === -1) { focusRow = 0; return }
-        var next = (i + dir + rows.length) % rows.length
-        focusRow = rows[next]
-    }
-
-    // True from when PLAY is pressed until we navigate to the Player (or error
-    // out). Plex can take a few seconds to hand back a stream/transcode URL, so
-    // we show a LOADING overlay instead of leaving the screen looking frozen.
-    property bool isLaunching: false
-
-    // Current stream selections (indices into stream lists)
-    property int audioIdx: 0
-    property int subtitleIdx: 0
-
-    // Session ID for the current playback instance. Regenerated on every play
-    // (see Keys.onReturnPressed): reusing one lets Plex hand back a stale
-    // transcode session built with the previously selected audio/subtitle.
-    property string sessionId: newSessionId()
-
-    property color baseColor: root.primaryColor
 
     function newSessionId() {
         var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -112,13 +62,168 @@ FocusScope {
         return id
     }
 
-    function durationStr(ms) {
-        if (!ms) return ""
-        var totalMin = Math.floor(ms / 60000)
-        var h = Math.floor(totalMin / 60)
-        var m = totalMin % 60
-        if (h > 0) return h + "HR:" + (m < 10 ? "0" : "") + m + "MIN"
-        return m + "MIN"
+    function formatResumeClock(ms) {
+        if (!ms || ms <= 0) return "0:00"
+        var s = Math.floor(ms / 1000)
+        var h = Math.floor(s / 3600)
+        var m = Math.floor((s % 3600) / 60)
+        var sec = s % 60
+        if (h > 0)
+            return h + ":" + (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec
+        return m + ":" + (sec < 10 ? "0" : "") + sec
+    }
+
+    function shortStreamLabel(s) {
+        if (!s || !s.displayTitle) return "Default"
+        var t = String(s.displayTitle)
+        if (t.length > 18) return t.substring(0, 17) + "\u2026"
+        return t
+    }
+
+    readonly property var actionPills: {
+        var pills = []
+        var d = activeItem
+        var offset = d.viewOffset || 0
+        if (offset > 0) {
+            pills.push({
+                id: "resume",
+                label: "Resume (" + formatResumeClock(offset) + ")",
+                description: "Continue watching from " + formatResumeClock(offset) + "."
+            })
+            pills.push({
+                id: "beginning",
+                label: "Play from Beginning",
+                description: "Start playback from the beginning."
+            })
+        } else {
+            pills.push({
+                id: "watch",
+                label: "Watch",
+                description: "Start playing this program immediately."
+            })
+        }
+
+        if (detail && detail.audioStreams && detail.audioStreams.length > 0) {
+            var curAudio = detail.audioStreams[audioIdx] || detail.audioStreams[0]
+            pills.push({
+                id: "audio",
+                label: "Audio",
+                value: shortStreamLabel(curAudio),
+                description: "Audio track: " + (curAudio ? curAudio.displayTitle : "Default")
+                             + (detail.audioStreams.length > 1 ? " (Select to cycle tracks)." : ".")
+            })
+        }
+
+        if (detail && detail.subtitleStreams && detail.subtitleStreams.length > 1) {
+            var curSub = detail.subtitleStreams[subtitleIdx] || detail.subtitleStreams[0]
+            pills.push({
+                id: "subtitles",
+                label: "Subtitles",
+                value: shortStreamLabel(curSub),
+                description: "Subtitles: " + (curSub ? curSub.displayTitle : "Off") + " (Select to cycle)."
+            })
+        }
+
+        pills.push({
+            id: "more_info",
+            label: "More Info",
+            description: "View full program synopsis, cast, director, studio, and technical details."
+        })
+
+        if (hasExtras) {
+            pills.push({
+                id: "extras",
+                label: "Extras (" + extras.length + ")",
+                description: "Watch trailers, behind-the-scenes featurettes, and bonus clips."
+            })
+        }
+
+        if (cardWriter.available) {
+            pills.push({
+                id: "write_nfc",
+                label: "Write NFC Card",
+                description: "Program a physical NFC card to launch this title on tap."
+            })
+        }
+
+        pills.push({
+            id: "back",
+            label: "Back",
+            description: "Return to the previous On Demand menu."
+        })
+
+        return pills
+    }
+
+    function buildMoreInfoLines() {
+        var d = activeItem
+        var lines = []
+        if (d.tagline) lines.push({ label: "Tagline", value: d.tagline })
+        if (d.directors && d.directors.length > 0) lines.push({ label: "Director", value: d.directors.join(", ") })
+        if (d.actors && d.actors.length > 0) lines.push({ label: "Starring", value: d.actors.slice(0, 6).join(", ") })
+        if (d.genres && d.genres.length > 0) lines.push({ label: "Genres", value: d.genres.join(", ") })
+        if (d.studio) lines.push({ label: "Studio", value: d.studio })
+        var tech = []
+        if (d.videoResolution) tech.push(String(d.videoResolution).toUpperCase())
+        if (d.audioChannels > 0) tech.push(d.audioChannels + "ch Audio")
+        if (d.rating > 0) tech.push("Rating " + Number(d.rating).toFixed(1) + "/10")
+        if (tech.length > 0) lines.push({ label: "Details", value: tech.join(" \u2022 ") })
+        return lines
+    }
+
+    function startPlayback(startMode) {
+        if (!detail || isLaunching) return
+        isLaunching = true
+        pendingStartMode = startMode || ""
+
+        var audioId = detail.audioStreams && detail.audioStreams[audioIdx]
+            ? detail.audioStreams[audioIdx].id : ""
+        var subId = detail.subtitleStreams && detail.subtitleStreams[subtitleIdx]
+            ? detail.subtitleStreams[subtitleIdx].id : "0"
+
+        if (detail.partId) {
+            if (audioId) plexBackend.set_audio_stream(audioId, detail.partId)
+            plexBackend.set_subtitle_stream(subId, detail.partId)
+        }
+
+        sessionId = newSessionId()
+
+        if (detail.forceTranscode) {
+            plexBackend.request_transcode(detail.ratingKey, detail.partKey, sessionId, audioId, subId, 0)
+        } else {
+            plexBackend.build_stream_url(detail.ratingKey, detail.partKey, sessionId)
+        }
+    }
+
+    function activateAction(act) {
+        if (!act || isLaunching) return
+        if (act.id === "resume") {
+            startPlayback("resume")
+        } else if (act.id === "beginning") {
+            startPlayback("beginning")
+        } else if (act.id === "watch") {
+            startPlayback("resume")
+        } else if (act.id === "audio") {
+            if (detail && detail.audioStreams && detail.audioStreams.length > 1)
+                audioIdx = (audioIdx + 1) % detail.audioStreams.length
+        } else if (act.id === "subtitles") {
+            if (detail && detail.subtitleStreams && detail.subtitleStreams.length > 1)
+                subtitleIdx = (subtitleIdx + 1) % detail.subtitleStreams.length
+        } else if (act.id === "more_info") {
+            moreInfoModal.metaLines = buildMoreInfoLines()
+            moreInfoModal.open(0)
+        } else if (act.id === "extras") {
+            navigateTo("Extras.qml", {
+                extras: extras,
+                ratingKey: item.ratingKey,
+                itemTitle: displayName,
+                libraryName: libraryName
+            }, { currentIndex: pillGrid.currentIndex })
+        } else if (act.id === "write_nfc") {
+            cardWriter.open()
+        } else if (act.id === "back") {
+            goBack()
+        }
     }
 
     Connections {
@@ -132,9 +237,7 @@ FocusScope {
 
         function onItemLoaded(d) {
             detailRoot.detail = d
-            // The list row may not have carried grandparentRatingKey; the detail does.
             detailRoot.showYearRequest()
-            // Set initial stream indices
             detailRoot.audioIdx = 0
             detailRoot.subtitleIdx = 0
             if (d.audioStreams) {
@@ -150,7 +253,7 @@ FocusScope {
         }
 
         function onStreamUrlReady(url, plexToken) {
-            if (!detailRoot.detail) return
+            if (!detailRoot.detail || !detailRoot.isLaunching) return
             var d = detailRoot.detail
             var audioId = d.audioStreams && d.audioStreams[detailRoot.audioIdx]
                 ? d.audioStreams[detailRoot.audioIdx].id : ""
@@ -166,6 +269,10 @@ FocusScope {
                 }
             }
 
+            var startOffset = (detailRoot.pendingStartMode === "beginning") ? 0 : (d.viewOffset || 0)
+            var mode = detailRoot.pendingStartMode
+            detailRoot.isLaunching = false
+
             detailRoot.navigateTo("Player.qml", {
                 streamUrl: url,
                 plexToken: plexToken,
@@ -173,7 +280,8 @@ FocusScope {
                 partKey: d.partKey,
                 partId: d.partId,
                 title: d.title,
-                viewOffset: d.viewOffset || 0,
+                viewOffset: startOffset,
+                forceStartMode: mode,
                 duration: d.duration || 0,
                 audioStreams: d.audioStreams || [],
                 subtitleStreams: d.subtitleStreams || [],
@@ -184,12 +292,11 @@ FocusScope {
                 isTranscoding: d.forceTranscode || false,
                 imageSubtitleIds: imageSubs,
                 markers: d.markers || []
-            }, {})
+            }, { currentIndex: pillGrid.currentIndex })
         }
 
         function onExtrasLoaded(items) {
-            detailRoot.extras = items
-            if (navListState.focusRow === 1 && items.length > 0) focusRow = 1
+            detailRoot.extras = items || []
         }
 
         function onErrorOccurred(msg) {
@@ -204,451 +311,118 @@ FocusScope {
             plexBackend.load_extras(item.ratingKey)
         }
         showYearRequest()
-        focusRow = 0
+        if (navListState.currentIndex !== undefined)
+            pillGrid.currentIndex = navListState.currentIndex
     }
 
     focus: true
 
-    Keys.onUpPressed: {
-        if (isLaunching) return
-        stepFocus(-1)
-    }
-    Keys.onDownPressed: {
-        if (isLaunching) return
-        stepFocus(1)
-    }
-    Keys.onLeftPressed: {
-        if (isLaunching) return
-        if (!detail) return
-        if (focusRow === 2 && detail.audioStreams && detail.audioStreams.length > 1)
-            audioIdx = (audioIdx - 1 + detail.audioStreams.length) % detail.audioStreams.length
-        else if (focusRow === 3 && detail.subtitleStreams && detail.subtitleStreams.length > 1)
-            subtitleIdx = (subtitleIdx - 1 + detail.subtitleStreams.length) % detail.subtitleStreams.length
-    }
-    Keys.onRightPressed: {
-        if (isLaunching) return
-        if (!detail) return
-        if (focusRow === 2 && detail.audioStreams && detail.audioStreams.length > 1)
-            audioIdx = (audioIdx + 1) % detail.audioStreams.length
-        else if (focusRow === 3 && detail.subtitleStreams && detail.subtitleStreams.length > 1)
-            subtitleIdx = (subtitleIdx + 1) % detail.subtitleStreams.length
-    }
-    Keys.onReturnPressed: {
-        if (isLaunching) return
-        if (focusRow === 4 && cardWriter.available) {
-            cardWriter.open()
-            return
-        }
-        if (focusRow === 1 && hasExtras) {
-            navigateTo("Extras.qml", {
-                extras: extras,
-                ratingKey: item.ratingKey,
-                itemTitle: displayName,
-                libraryName: libraryName
-            }, { focusRow: 1 })
-            return
-        }
-        if (focusRow === 0 && detail) {
-            // Show the loading overlay immediately; clears on navigate or error.
-            isLaunching = true
-            var audioId = detail.audioStreams && detail.audioStreams[audioIdx]
-                ? detail.audioStreams[audioIdx].id : ""
-            var subId = detail.subtitleStreams && detail.subtitleStreams[subtitleIdx]
-                ? detail.subtitleStreams[subtitleIdx].id : "0"
-
-            // Persist the picked tracks to Plex so they survive returning to
-            // this screen, and so a transcode burns the streams the user chose
-            // (the server selects from its stored default, not just inline
-            // params). subtitleStreamID "0" disables subtitles.
-            if (detail.partId) {
-                if (audioId) plexBackend.set_audio_stream(audioId, detail.partId)
-                plexBackend.set_subtitle_stream(subId, detail.partId)
-            }
-
-            // Fresh session per play so Plex builds a new transcode for this
-            // exact selection instead of reusing the prior one.
-            sessionId = newSessionId()
-
-            if (detail.forceTranscode) {
-                // Always transcode from the start so the full timeline is seekable.
-                // The Player resumes by seeking mpv to viewOffset (see doStartPlayback),
-                // which lets the user rewind past the resume point.
-                plexBackend.request_transcode(detail.ratingKey, detail.partKey, sessionId, audioId, subId, 0)
-            } else {
-                plexBackend.build_stream_url(detail.ratingKey, detail.partKey, sessionId)
-            }
-        }
-    }
     Keys.onPressed: function(event) {
+        if (moreInfoModal.visible || cardWriter.visible) return
+        if (isLaunching) {
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
+                isLaunching = false
+                goBack()
+                event.accepted = true
+            }
+            return
+        }
+        if (pillGrid.handleKey(event)) return
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
             goBack()
             event.accepted = true
         }
     }
 
-    // ---
-    // UI
-    // ---
-
-    // Header
-    AppBar {
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-        subtitle: libraryName
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125 //60
-        anchors.leftMargin: root.sw * 0.125 //80
-    }
-
-    // Loading Indicator
-    Text {
-        visible: !detail
-        text: "LOADING..."
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.centerIn: parent
-        font.pixelSize: root.sh * 0.05 //24
-    }
-
-    // Body
-    Item {
-        visible: detail !== null
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25 //120
-        anchors.leftMargin: root.sw * 0.115625 //74
-        width: root.sw * 0.76875 //492
-        height: root.sh * 0.525 //252
-        clip: true
-
-        Row {
-            id: itemDetails
-            height: root.sh * 0.35 //168
-            spacing: root.sw * 0.0375 //24
-
-            Column {
-                width: root.sw * 0.1875 //120
-
-                // PLAY / RSUM button
-                Rectangle {
-                    id: playButton
-                    color: focusRow === 0 ? root.accentColor : root.surfaceColor
-                    border.color: focusRow === 0 ? root.accentColor : root.tertiaryColor
-                    width: root.sw * 0.1875 //120
-                    height: root.sh * 0.1166667 //56
-                    border.width: root.sh * 0.003125 //2
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: (detail && detail.viewOffset > 0) ? "RSUM \u25BA" : "PLAY \u25BA"
-                        color: focusRow === 0 ? root.surfaceColor : root.primaryColor
-                        font.family: root.globalFont
-                        font.pixelSize: root.sh * 0.05 //24
-                    }
-                }
-
-                // Extras Button
-                Rectangle {
-                    id: extrasButton
-                    visible: detailRoot.hasExtras
-                    color: focusRow === 1 ? root.accentColor : Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.1)
-                    width: parent.width
-                    height: extrasLabel.implicitHeight + root.sh * 0.025 //12
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    Text {
-                        id: extrasLabel
-                        text: "VIEW EXTRAS"
-                        color: focusRow === 1 ? root.surfaceColor : root.primaryColor
-                        font.family: root.globalFont
-                        anchors.centerIn: parent
-                        font.pixelSize: root.sh * 0.025 //12
-                    }
-                }
-
-                // Write NFC Card. Sits directly under Extras so it collapses
-                // upward when there are no extras, leaving the screen height
-                // unchanged either way.
-                Rectangle {
-                    id: writeCardButton
-                    visible: cardWriter.available
-                    color: focusRow === 4 ? root.accentColor : Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.1)
-                    width: parent.width
-                    height: writeCardLabel.implicitHeight + root.sh * 0.025 //12
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    Text {
-                        id: writeCardLabel
-                        text: "WRITE NFC CARD"
-                        color: focusRow === 4 ? root.surfaceColor : root.primaryColor
-                        font.family: root.globalFont
-                        anchors.centerIn: parent
-                        font.pixelSize: root.sh * 0.025 //12
-                    }
-                }
+    ComcastShell {
+        id: shell
+        anchors.fill: parent
+        sectionTitle: {
+            if (activeItem.type === "episode") {
+                var sn = activeItem.parentIndex != null ? activeItem.parentIndex : "?"
+                var en = activeItem.index != null ? activeItem.index : "?"
+                return (activeItem.grandparentTitle || libraryName) + " \u2022 S" + sn + "E" + en
             }
-
-            Column {
-                topPadding: root.sh * 0.0083333 //4
-                width: root.sw * 0.54375 //348
-                spacing: root.sh * 0.0166667 //8
-
-                //Name
-                Text {
-                    text: detailRoot.displayName
-                    color: root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    elide: Text.ElideRight
-                    width: parent.width
-                    font.pixelSize: root.sh * 0.05 //24
-                }
-
-                // Year & Duration / Episode identifier
-                Text {
-                    text: {
-                        if (!detail) return ""
-                        if (item.type === "episode") {
-                            var sNum = (item.parentIndex != null) ? item.parentIndex
-                                       : ((detail.parentIndex != null) ? detail.parentIndex : "?")
-                            var eNum = item.index || detail.index || "?"
-                            return "S" + sNum + "E" + eNum + ": " + item.title
-                        }
-                        var parts = []
-                        if (detail.year) parts.push(String(detail.year))
-                        if (detail.duration) parts.push(durationStr(detail.duration))
-                        return parts.join(" - ")
-                    }
-                    color: root.secondaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    elide: Text.ElideRight
-                    width: parent.width
-                    font.pixelSize: root.sh * 0.0333333 //16
-                }
-
-                // Summary
-                Item {
-                    id: summaryContainer
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: root.sh * 0.1375 //66
-                    clip: true
-
-                    Text {
-                        id: summaryText
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        text: detail ? detail.summary : ""
-                        color: root.primaryColor
-                        font.family: root.globalFont
-                        wrapMode: Text.WordWrap
-                        font.pixelSize: root.sh * 0.0291667 //14
-                        lineHeight: 1.3
-                    }
-
-                    SequentialAnimation {
-                        running: detail !== null && summaryText.implicitHeight > summaryContainer.height
-                        loops: Animation.Infinite
-                        onRunningChanged: if (!running) summaryText.y = 0
-                        PauseAnimation { duration: 3000 }
-                        NumberAnimation {
-                            target: summaryText; property: "y"
-                            to: summaryContainer.height - summaryText.implicitHeight
-                            duration: Math.abs(to) * 120
-                        }
-                        PauseAnimation { duration: 4000 }
-                        PropertyAction { target: summaryText; property: "y"; value: 0 }
-                    }
-                }
-            }
+            return libraryName || "Program Info"
         }
+        sectionIcon: activeItem.type === "episode" ? "tv" : "movies"
+        infoTitle: activeItem.type === "episode" ? (activeItem.title || detailRoot.displayName) : detailRoot.displayName
+        infoSubtitle: (typeof moduleRoot !== "undefined" && moduleRoot)
+                      ? moduleRoot.formatMetadataLine(activeItem) : ""
+        infoDescription: activeItem.summary || (pillGrid.currentItem ? pillGrid.currentItem.description : "")
+        pipImageUrl: activeItem.artUrl || activeItem.thumbUrl || ""
+        footerRightText: detailRoot.isLaunching ? "Starting playback..." : (detail ? "" : "Loading details...")
 
-        // Playback Settings
-        Text {
-            id: pbSettingsLabel
-            text: "Playback Settings:"
-            color: root.secondaryColor
-            font.family: root.globalFont
-            font.capitalization: Font.AllUppercase
-            anchors.top: itemDetails.bottom
-            anchors.topMargin: root.sh * 0.0145833 //7
-            leftPadding: root.sw * 0.009375 //6
-            rightPadding: root.sw * 0.009375 //6
-            font.pixelSize: root.sh * 0.0291667 //14
-        }
-
-        // AUDIO row
-        Item {
-            id: audioRow
-            visible: detail && detail.audioStreams && detail.audioStreams.length > 0
-            anchors.top: pbSettingsLabel.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.topMargin: root.sh * 0.0145833 //7
-            height: root.sh * 0.0583333 //28
-
-            Rectangle {
-                anchors.fill: parent
-                color: focusRow === 2 ? root.accentColor : "transparent"
-            }
-
-            Text {
-                text: "Audio"
-                color: focusRow === 2 ? root.surfaceColor : root.primaryColor
-                font.family: root.globalFont
-                font.capitalization: Font.AllUppercase
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.leftMargin: root.sw * 0.009375 //6
-                font.pixelSize: root.sh * 0.0416667 //20
-            }
-
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.right: parent.right
-                anchors.rightMargin: root.sw * 0.009375 //6
-                spacing: root.sw * 0.00625 //4
-
-                Text {
-                    text: "\u25C4"
-                    color: focusRow === 2 ? root.surfaceColor : root.tertiaryColor
-                    font.family: root.globalFont
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: root.sh * 0.0375 //18
-                }
-                Text {
-                    text: (detail && detail.audioStreams && detail.audioStreams[audioIdx])
-                          ? detail.audioStreams[audioIdx].displayTitle : ""
-                    color: focusRow === 2 ? root.surfaceColor : root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize:root.sh * 0.0416667 //20
-                }
-                Text {
-                    text: "\u25BA"
-                    color: focusRow === 2 ? root.surfaceColor : root.tertiaryColor
-                    font.family: root.globalFont
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: root.sh * 0.0375 //18
-                }
-            }
-        }
-
-        // SUBTITLES row
-        Item {
-            id: subtitleRow
-            visible: detail && detail.subtitleStreams && detail.subtitleStreams.length > 1
-            anchors.top: audioRow.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: root.sh * 0.0583333 //28
-
-            Rectangle {
-                anchors.fill: parent
-                color: focusRow === 3 ? root.accentColor : "transparent"
-            }
-
-            Text {
-                text: "Subtitles"
-                color: focusRow === 3 ? root.surfaceColor : root.primaryColor
-                font.family: root.globalFont
-                font.capitalization: Font.AllUppercase
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: root.sw * 0.009375 //6
-                font.pixelSize: root.sh * 0.0416667 //20
-            }
-
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.right: parent.right
-                anchors.rightMargin: root.sw * 0.009375 //6
-                spacing: root.sw * 0.00625 //4
-
-                Text {
-                    text: "\u25C4"
-                    color: focusRow === 3 ? root.surfaceColor : root.tertiaryColor
-                    font.family: root.globalFont
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: root.sh * 0.0375 //18
-                }
-                Text {
-                    text: (detail && detail.subtitleStreams && detail.subtitleStreams[subtitleIdx])
-                          ? detail.subtitleStreams[subtitleIdx].displayTitle : ""
-                    color: focusRow === 3 ? root.surfaceColor : root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize:root.sh * 0.0416667 //20
-                }
-                Text {
-                    text: "\u25BA"
-                    color: focusRow === 3 ? root.surfaceColor : root.tertiaryColor
-                    font.family: root.globalFont
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: root.sh * 0.0375 //18
-                }
-            }
+        ComcastPillGrid {
+            id: pillGrid
+            anchors.fill: parent
+            items: detailRoot.actionPills
+            active: !detailRoot.isLaunching && !moreInfoModal.visible && !cardWriter.visible
+            onItemActivated: function(act) { detailRoot.activateAction(act) }
         }
     }
 
-    // Footer
-    Text {
-        id: footer
-        text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.change + ":CHANGE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
-    }
-
-    // Launch overlay — covers the detail screen while Plex prepares the stream
-    // so a slow server doesn't make the app look frozen after pressing PLAY.
+    // Launching overlay
     Rectangle {
+        visible: detailRoot.isLaunching
         anchors.fill: parent
-        color: root.surfaceColor
-        visible: isLaunching
-        z: 100
+        color: "#CC091834"
+        z: 400
 
-        Text {
-            text: "LOADING..."
-            color: root.tertiaryColor
-            font.family: root.globalFont
+        Column {
             anchors.centerIn: parent
-            font.pixelSize: root.sh * 0.05 //24
-        }
+            spacing: Math.round(detailRoot.height * 0.025)
 
-        Text {
-            text: root.hints.back + ":CANCEL"
-            color: root.tertiaryColor
-            font.family: root.globalFont
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: root.sh * 0.1041667 //50
-            font.pixelSize: root.sh * 0.0333333 //16
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Tuning On Demand Stream..."
+                color: ComcastTheme.textYellow
+                font.family: shell.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(14, Math.round(detailRoot.height * 0.052))
+                style: Text.Raised
+                styleColor: ComcastTheme.textShadow
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: detailRoot.displayName
+                color: ComcastTheme.textWhite
+                font.family: shell.fontBold
+                font.bold: true
+                font.pixelSize: Math.max(11, Math.round(detailRoot.height * 0.036))
+                style: Text.Raised
+                styleColor: ComcastTheme.textShadow
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: (root.hints.back || "[ESC]") + " Cancel"
+                color: ComcastTheme.textMuted
+                font.family: shell.fontBold
+                font.pixelSize: Math.max(10, Math.round(detailRoot.height * 0.030))
+            }
         }
     }
-    NfcCardWriter {
-        id: cardWriter
+
+    // More Info modal with full cast, director, genres, studio, and synopsis
+    ComcastModal {
+        id: moreInfoModal
         anchors.fill: parent
-        // Movies and episodes are single items — nothing to shuffle.
-        offerShuffle: false
-        cardRef:   (detail && detail.guid) ? detail.guid : (item.guid || "")
-        // Episodes get "Show (Year) - S1E5" so several episodes of one show — and
-        // two shows sharing a name — don't collide on a single filename (the card
-        // title is also the tag file's name). Bound, not snapshot, so the name
-        // picks up the show year whenever that lookup lands.
-        cardTitle: detailRoot.cardName()
-        // A reader plugged in after this screen opened is the moment the year
-        // becomes worth fetching.
-        onAvailableChanged: detailRoot.showYearRequest()
+        title: detailRoot.displayName
+        subtitle: (typeof moduleRoot !== "undefined" && moduleRoot)
+                  ? moduleRoot.formatMetadataLine(activeItem) : ""
+        bodyText: activeItem.summary || "No synopsis available."
+        buttons: [{ label: "Close", action: "close" }]
         onClosed: detailRoot.forceActiveFocus()
     }
 
+    NfcCardWriter {
+        id: cardWriter
+        anchors.fill: parent
+        z: 600
+        offerShuffle: false
+        cardRef: (detail && detail.guid) ? detail.guid : (item.guid || "")
+        cardTitle: detailRoot.cardName()
+        onAvailableChanged: detailRoot.showYearRequest()
+        onClosed: detailRoot.forceActiveFocus()
+    }
 }

@@ -60,7 +60,7 @@ QJsonObject AppCore::loadConfig() const {
     }
     // Return a sensible default if the file is missing or corrupt
     return QJsonObject{
-        {"app", QJsonObject{{"color_scheme","Video 1"}}},
+        {"app", QJsonObject{{"color_scheme","Comcast On Demand"}}},
         {"modules", QJsonObject{}}
     };
 }
@@ -497,8 +497,15 @@ QString AppCore::localIpAddress() const {
 
 QString AppCore::startupModuleEntryPoint() const {
     QJsonObject config = loadConfig();
+    QJsonObject appCfg = config["app"].toObject();
     // Keyed by module id (robust to display-name changes); "None"/empty = disabled.
-    QString moduleId = config["app"].toObject()["startup_module"].toString();
+    // When no explicit startup_module override is set in config.json, boot directly
+    // into Plex On Demand by default while preserving an explicit "None" choice.
+    QString moduleId;
+    if (appCfg.contains("startup_module"))
+        moduleId = appCfg["startup_module"].toString();
+    else
+        moduleId = QStringLiteral("com.240mp.plex");
     if (moduleId.isEmpty() || moduleId == "None") return {};
 
     QJsonObject modulesConfig = config["modules"].toObject();

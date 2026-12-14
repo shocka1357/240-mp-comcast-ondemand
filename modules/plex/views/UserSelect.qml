@@ -1,16 +1,34 @@
 import QtQuick
-import Components
+import "../components"
 
+// Comcast On Demand Plex Home User Profile selector.
 FocusScope {
     id: userSelectRoot
 
     property var navParams: ({})
 
-    signal navigateTo(string path, var params)
+    signal navigateTo(string path, var params, var listState)
     signal goBack()
 
     property var users: navParams.users || []
     property string errorMsg: ""
+
+    readonly property var userPills: {
+        var list = []
+        for (var i = 0; i < users.length; i++) {
+            var u = users[i]
+            var badge = u.protected ? "PIN" : (u.admin ? "Admin" : (u.managed ? "Managed" : ""))
+            list.push({
+                label: u.title || "User",
+                value: badge,
+                user: u,
+                description: u.protected
+                             ? ("PIN-protected profile. Select to enter PIN and sign in as " + (u.title || "this user") + ".")
+                             : ("Sign in to Plex On Demand as " + (u.title || "this user") + ".")
+            })
+        }
+        return list
+    }
 
     function titleFor(userId) {
         for (var i = 0; i < users.length; i++)
@@ -22,28 +40,29 @@ FocusScope {
         target: plexBackend
 
         function onUsersLoaded(loadedUsers) {
-            userSelectRoot.users = loadedUsers
+            userSelectRoot.users = loadedUsers || []
+            if (userSelectRoot.users.length > 0 && pillGrid.currentIndex >= userSelectRoot.users.length)
+                pillGrid.currentIndex = 0
         }
 
-        // plex.tv wants the profile's PIN before it will switch.
         function onUserPinRequired(userId, wrongPin) {
             userSelectRoot.navigateTo("ProfilePin.qml", {
                 userId: userId,
                 title: userSelectRoot.titleFor(userId),
                 reauth: userSelectRoot.navParams.reauth === true,
                 wrongPin: wrongPin
-            })
+            }, {})
         }
 
         function onServersLoaded(servers) {
             if (!navParams.reauth) {
-                userSelectRoot.navigateTo("ServerSelect.qml", { servers: servers })
+                userSelectRoot.navigateTo("ServerSelect.qml", { servers: servers }, {})
             }
         }
 
         function onAuthSuccess() {
             if (navParams.reauth) {
-                userSelectRoot.navigateTo("Libraries.qml", {})
+                userSelectRoot.navigateTo("Libraries.qml", {}, {})
             }
         }
 
@@ -54,141 +73,41 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        // If users weren't passed via navParams, load from cache
-        if (!navParams.users || navParams.users.length === 0) {
+        if (!navParams.users || navParams.users.length === 0)
             plexBackend.load_users_from_cache()
-        }
-        if (users.length > 0) userList.currentIndex = 0
     }
 
     focus: true
     Keys.onPressed: function(event) {
+        if (pillGrid.handleKey(event)) return
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
             goBack()
             event.accepted = true
         }
     }
 
-    // ---
-    // UI
-    // ---
+    readonly property var focusedPill: pillGrid.currentItem
 
-    // Header
-    AppBar {
-        iconSource: moduleRoot.moduleIcon
-        title: moduleRoot.moduleName
-        subtitle: "Select User"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.125 //60
-        anchors.leftMargin: root.sw * 0.125 //80
-    }
+    ComcastShell {
+        anchors.fill: parent
+        sectionTitle: "Select Profile"
+        sectionIcon: "user"
+        infoTitle: errorMsg !== "" ? "Profile Sign-In Error"
+                   : (focusedPill ? focusedPill.label : "Who's Watching?")
+        infoDescription: errorMsg !== "" ? errorMsg
+                         : (focusedPill ? focusedPill.description : "Choose a Plex Home profile to browse On Demand.")
+        footerRightText: users.length + (users.length === 1 ? " Profile" : " Profiles")
 
-    // Body
-    ListView {
-        id: userList
-        model: users
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.topMargin: root.sh * 0.25 //120
-        anchors.leftMargin: root.sw * 0.115625 //74
-        width: root.sw * 0.76875 //492
-        height: root.sh * 0.525 //252
-        clip: true
-        focus: true
-
-        Keys.onUpPressed: {
-            if (count === 0) return
-            if (currentIndex > 0) currentIndex--
-            else currentIndex = count - 1
-            userList.positionViewAtIndex(userList.currentIndex, ListView.Contain)
-        }
-        Keys.onDownPressed: {
-            if (count === 0) return
-            if (currentIndex < count - 1) currentIndex++
-            else currentIndex = 0
-            userList.positionViewAtIndex(userList.currentIndex, ListView.Contain)
-        }
-
-        Keys.onReturnPressed: {
-            var user = users[currentIndex]
-            if (user) {
-                if (navParams.reauth) {
-                    plexBackend.reauth_select_user(user.id)
-                } else {
-                    plexBackend.select_user(user.id)
-                }
+        ComcastPillGrid {
+            id: pillGrid
+            anchors.fill: parent
+            items: userSelectRoot.userPills
+            onItemActivated: function(item) {
+                if (!item || !item.user) return
+                userSelectRoot.errorMsg = ""
+                if (navParams.reauth) plexBackend.reauth_select_user(item.user.id)
+                else plexBackend.select_user(item.user.id)
             }
         }
-
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                userSelectRoot.goBack()
-                event.accepted = true
-            }
-        }
-
-        delegate: Item {
-            width: userList.width
-            height: root.sh * 0.0583333 //28
-
-            Item {
-                id: textClip
-                width: Math.min(rowText.implicitWidth, userList.width)
-                height: parent.height
-                clip: true
-
-                Rectangle {
-                    color: root.accentColor
-                    anchors.fill: rowText
-                    visible: userList.currentIndex === index
-                }
-
-                Text {
-                    id: rowText
-                    text: modelData.title || ""
-                    color: userList.currentIndex === index ? root.surfaceColor : root.primaryColor
-                    font.family: root.globalFont
-                    font.capitalization: Font.AllUppercase
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 0
-                    topPadding: root.sh * 0.0041667 //2
-                    leftPadding: root.sw * 0.009375 //6
-                    rightPadding: root.sw * 0.009375 //6
-                    bottomPadding: root.sh * 0.00625 //3
-                    font.pixelSize: root.sh * 0.05 //24
-                }
-            }
-        }
-    }
-
-    // Error message — without this a failed switch is invisible in the very view
-    // the selection was made from.
-    Text {
-        visible: userSelectRoot.errorMsg !== ""
-        text: userSelectRoot.errorMsg
-        color: root.secondaryColor
-        font.family: root.globalFont
-        font.capitalization: Font.AllUppercase
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        width: root.sw * 0.6
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: footer.top
-        anchors.bottomMargin: root.sh * 0.05
-        font.pixelSize: root.sh * 0.0333333 //16
-    }
-
-    // Footer
-    Text {
-        id: footer
-        text: root.hints.back + ":BACK " + root.hints.navigate + ":NAVIGATE " + root.hints.select + ":SELECT"
-        color: root.tertiaryColor
-        font.family: root.globalFont
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.bottomMargin: root.sh * 0.1041667 //50
-        anchors.leftMargin: root.sw * 0.125 //80
-        font.pixelSize: root.sh * 0.0333333 //16
     }
 }
