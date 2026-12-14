@@ -134,12 +134,8 @@ FocusScope {
                                 height: Math.round(shell.bodyH * 0.26)
                                 radius: Math.max(6, Math.round(height * 0.16))
                                 border.width: 2
-                                border.color: "#F3F8FF"
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: ComcastTheme.pillYellowTop }
-                                    GradientStop { position: 0.5; color: ComcastTheme.pillYellowMid }
-                                    GradientStop { position: 1.0; color: ComcastTheme.pillYellowBot }
-                                }
+                                border.color: ComcastTheme.pillSelRimLight
+                                color: ComcastTheme.pillFillYellow
 
                                 Text {
                                     anchors.centerIn: parent

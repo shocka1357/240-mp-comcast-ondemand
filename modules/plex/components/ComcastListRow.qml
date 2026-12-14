@@ -21,34 +21,17 @@ Item {
 
     readonly property real fontPx: Math.max(10, Math.round(height * 0.50))
 
-    // Row background (butter-yellow gradient when focused, alternating subtle navy bands when idle)
+    // Row background (flat solid butter-yellow when focused, flat solid alternating navy rows when idle)
     Rectangle {
         anchors.fill: parent
         anchors.topMargin: 1
         anchors.bottomMargin: 1
         radius: rowRoot.selected ? Math.max(3, Math.round(height * 0.16)) : 0
-        border.width: rowRoot.selected ? Math.max(1, Math.round(height * 0.05)) : 0
-        border.color: rowRoot.selected ? "#E8F0FC" : "transparent"
-        gradient: Gradient {
-            GradientStop {
-                position: 0.0
-                color: rowRoot.selected
-                       ? ComcastTheme.pillYellowTop
-                       : (rowRoot.rowIndex % 2 === 0 ? ComcastTheme.listRowEven : ComcastTheme.listRowOdd)
-            }
-            GradientStop {
-                position: 0.55
-                color: rowRoot.selected
-                       ? ComcastTheme.pillYellowMid
-                       : (rowRoot.rowIndex % 2 === 0 ? "#143166" : "#102855")
-            }
-            GradientStop {
-                position: 1.0
-                color: rowRoot.selected
-                       ? ComcastTheme.pillYellowBot
-                       : (rowRoot.rowIndex % 2 === 0 ? "#122D5E" : "#0E254E")
-            }
-        }
+        border.width: rowRoot.selected ? Math.max(1, Math.round(height * 0.06)) : 0
+        border.color: rowRoot.selected ? ComcastTheme.pillSelRimLight : "transparent"
+        color: rowRoot.selected
+               ? ComcastTheme.pillFillYellow
+               : (rowRoot.rowIndex % 2 === 0 ? ComcastTheme.listRowEven : ComcastTheme.listRowOdd)
     }
 
     // Subtle bottom hairline separator for unselected rows

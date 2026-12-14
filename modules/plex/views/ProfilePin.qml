@@ -152,17 +152,8 @@ FocusScope {
                                     height: Math.round(shell.bodyH * 0.28)
                                     radius: Math.max(6, Math.round(height * 0.14))
                                     border.width: 2
-                                    border.color: profilePinRoot.cursor === index ? "#FFFFFF" : "#6D93C7"
-                                    gradient: Gradient {
-                                        GradientStop {
-                                            position: 0.0
-                                            color: profilePinRoot.cursor === index ? ComcastTheme.pillYellowTop : "#2F5BA3"
-                                        }
-                                        GradientStop {
-                                            position: 1.0
-                                            color: profilePinRoot.cursor === index ? ComcastTheme.pillYellowBot : "#19386E"
-                                        }
-                                    }
+                                    border.color: profilePinRoot.cursor === index ? ComcastTheme.pillSelRimLight : ComcastTheme.pillRimLight
+                                    color: profilePinRoot.cursor === index ? ComcastTheme.pillFillYellow : ComcastTheme.pillFillBlue
 
                                     Text {
                                         anchors.centerIn: parent

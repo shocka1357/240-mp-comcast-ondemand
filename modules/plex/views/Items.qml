@@ -634,7 +634,7 @@ FocusScope {
                         Rectangle {
                             anchors.fill: parent
                             radius: 2
-                            color: ComcastTheme.pillYellowMid
+                            color: ComcastTheme.pillFillYellow
                             visible: letterList.currentIndex === index && itemListRoot.letterNavActive
                         }
 

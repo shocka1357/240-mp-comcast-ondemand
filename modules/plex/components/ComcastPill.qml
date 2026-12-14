@@ -1,8 +1,8 @@
 import QtQuick
 
-// Authentic Comcast On Demand / i-Guide glossy stadium pill button.
-// Matches the 3D silver-blue beveled rim, subtle dark drop shadow, glossy navy fill,
-// and luminous butter-yellow focused state with crisp dark text.
+// Authentic 1:1 Comcast On Demand / i-Guide stadium pill button.
+// Flat solid fill (#2B5391 blue unselected, #FAF49E pale butter-yellow selected)
+// with clean silver-blue outer rim — NO glossy gradient or shine overlay.
 Item {
     id: pillRoot
 
@@ -10,92 +10,56 @@ Item {
     property string secondaryText: ""
     property bool selected: false
     property bool dimmed: false
-    property real fontPixelSize: Math.max(10, Math.round(height * 0.48))
+    property real fontPixelSize: Math.max(10, Math.round(height * 0.52))
     property string fontBold: (typeof root !== "undefined" && root.comcastFontBold)
                               ? root.comcastFontBold : "Liberation Sans"
 
     readonly property real outerRadius: height / 2
-    readonly property real bevelThickness: Math.max(2, Math.round(height * 0.085))
-    readonly property real grooveThickness: Math.max(1, Math.round(height * 0.035))
+    readonly property real rimWidth: Math.max(2, Math.round(height * 0.088))
 
-    opacity: dimmed ? 0.55 : 1.0
+    opacity: dimmed ? 0.58 : 1.0
 
-    // Outer dark drop shadow beneath pill
+    // Subtle dark outer edge shadow matching the real Motorola i-Guide pill outline
     Rectangle {
-        x: Math.max(1, Math.round(pillRoot.height * 0.035))
-        y: Math.max(2, Math.round(pillRoot.height * 0.075))
+        x: 0
+        y: Math.max(1, Math.round(pillRoot.height * 0.04))
         width: pillRoot.width
         height: pillRoot.height
         radius: pillRoot.outerRadius
-        color: "#66040D1E"
+        color: "#4A09152B"
     }
 
-    // Outer 3D metallic silver-blue beveled ring
+    // Soft metallic grey-blue outer rim (single clean border ring)
     Rectangle {
-        id: outerBevel
+        id: pillBody
         anchors.fill: parent
         radius: pillRoot.outerRadius
-        border.width: 1
-        border.color: pillRoot.selected ? "#8CA3C7" : "#445D89"
-        gradient: Gradient {
-            GradientStop { position: 0.00; color: pillRoot.selected ? ComcastTheme.pillSelBevelTop : ComcastTheme.pillBevelTop }
-            GradientStop { position: 0.42; color: pillRoot.selected ? ComcastTheme.pillSelBevelMid : ComcastTheme.pillBevelMid }
-            GradientStop { position: 0.78; color: pillRoot.selected ? "#D4E0F2" : "#A2B7D6" }
-            GradientStop { position: 1.00; color: pillRoot.selected ? ComcastTheme.pillSelBevelBot : ComcastTheme.pillBevelBottom }
-        }
+        color: pillRoot.selected ? ComcastTheme.pillFillYellow : ComcastTheme.pillFillBlue
+        border.width: pillRoot.rimWidth
+        border.color: pillRoot.selected ? ComcastTheme.pillSelRimLight : ComcastTheme.pillRimLight
     }
 
-    // Inner recessed hairline groove between metallic rim and glossy pill face
+    // Crisp outer 1px hairline to soften the rim transition into the navy background
     Rectangle {
-        id: innerGroove
         anchors.fill: parent
-        anchors.margins: pillRoot.bevelThickness
-        radius: Math.max(2, height / 2)
-        color: pillRoot.selected ? ComcastTheme.pillSelGroove : ComcastTheme.pillInnerGroove
+        radius: pillRoot.outerRadius
+        color: "transparent"
+        border.width: 1
+        border.color: pillRoot.selected ? ComcastTheme.pillSelRimMid : ComcastTheme.pillRimDark
     }
 
-    // Glossy stadium fill (deep Comcast blue or luminous butter-yellow)
-    Rectangle {
-        id: pillFace
-        anchors.fill: innerGroove
-        anchors.margins: pillRoot.grooveThickness
-        radius: Math.max(2, height / 2)
-        gradient: Gradient {
-            GradientStop { position: 0.00; color: pillRoot.selected ? ComcastTheme.pillYellowTop : ComcastTheme.pillBlueTop }
-            GradientStop { position: 0.44; color: pillRoot.selected ? ComcastTheme.pillYellowMid : ComcastTheme.pillBlueMid }
-            GradientStop { position: 0.76; color: pillRoot.selected ? ComcastTheme.pillYellowLow : ComcastTheme.pillBlueDeep }
-            GradientStop { position: 1.00; color: pillRoot.selected ? ComcastTheme.pillYellowBot : ComcastTheme.pillBlueBottom }
-        }
-
-        // Subtle upper gloss specular reflection band
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.topMargin: 1
-            anchors.leftMargin: parent.radius * 0.45
-            anchors.rightMargin: parent.radius * 0.45
-            height: Math.max(2, Math.round(parent.height * 0.34))
-            radius: height / 2
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: pillRoot.selected ? "#52FFFFFF" : "#34FFFFFF" }
-                GradientStop { position: 1.0; color: "#00FFFFFF" }
-            }
-        }
-    }
-
-    // Label layout: centered when single label, or left-label + right-value when secondaryText is present
+    // Label layout: centered when single label, or left-label + right-value when secondaryText is set
     Item {
-        anchors.fill: pillFace
-        anchors.leftMargin: Math.round(pillRoot.height * 0.44)
-        anchors.rightMargin: Math.round(pillRoot.height * 0.44)
+        anchors.fill: parent
+        anchors.leftMargin: Math.round(pillRoot.height * 0.46)
+        anchors.rightMargin: Math.round(pillRoot.height * 0.46)
 
-        // Centered single-label drop shadow (unselected only — selected uses razor-sharp charcoal text)
+        // Centered single-label crisp drop shadow (unselected only)
         Text {
             visible: pillRoot.secondaryText === "" && !pillRoot.selected
             anchors.centerIn: parent
-            anchors.horizontalCenterOffset: Math.max(1, Math.round(pillRoot.fontPixelSize * 0.06))
-            anchors.verticalCenterOffset: Math.max(1, Math.round(pillRoot.fontPixelSize * 0.07))
+            anchors.horizontalCenterOffset: Math.max(1, Math.round(pillRoot.fontPixelSize * 0.07))
+            anchors.verticalCenterOffset: Math.max(1, Math.round(pillRoot.fontPixelSize * 0.08))
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: pillRoot.text
@@ -120,7 +84,7 @@ Item {
             elide: Text.ElideRight
         }
 
-        // Two-part label (left name + right value, e.g. Settings pills)
+        // Two-part label (left label + right value, e.g. Settings / Profile pills)
         Item {
             visible: pillRoot.secondaryText !== ""
             anchors.fill: parent
@@ -130,7 +94,7 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 text: pillRoot.secondaryText
-                color: pillRoot.selected ? "#232B3A" : ComcastTheme.textYellow
+                color: pillRoot.selected ? "#262D38" : ComcastTheme.textYellow
                 font.family: pillRoot.fontBold
                 font.bold: true
                 font.pixelSize: Math.max(9, Math.round(pillRoot.fontPixelSize * 0.86))

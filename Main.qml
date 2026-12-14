@@ -24,11 +24,11 @@ Window {
     // --- Color Schemes ---
     readonly property var themes: ({
         "Comcast On Demand": {
-            "primary": "#FFFFFF",
-            "secondary": "#C9DCF5",
-            "tertiary": "#7FA4D8",
-            "surface": "#122B59",
-            "accent": "#F8EA82"
+            "primary": "#F4F7FC",
+            "secondary": "#CBD9EE",
+            "tertiary": "#8BA5CA",
+            "surface": "#1A3665",
+            "accent": "#FAF49E"
         },
         "Video 1": {
             "primary": "#FFFFFF",

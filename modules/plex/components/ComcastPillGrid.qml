@@ -27,13 +27,13 @@ Item {
     readonly property string fontBold: (typeof root !== "undefined" && root.comcastFontBold)
                                        ? root.comcastFontBold : "Liberation Sans"
 
-    // Proportions matching the 4:3 reference screenshot
+    // Proportions measured 1:1 from the 4:3 Comcast i-Guide reference screenshot
     readonly property real marginX: Math.round(width * ComcastTheme.stageMarginXRatio)
-    readonly property real colGap: Math.round(width * 0.018)
+    readonly property real colGap: Math.round(width * 0.016)
     readonly property real pillW: Math.floor((width - marginX * 2 - colGap) / 2)
-    readonly property real topPad: Math.round(height * 0.042)
-    readonly property real pillH: Math.round(height * 0.144)
-    readonly property real rowGap: Math.round(height * 0.026)
+    readonly property real topPad: Math.round(height * 0.064)
+    readonly property real pillH: Math.round(height * 0.130)
+    readonly property real rowGap: Math.round(height * 0.029)
 
     function clampIndex(idx) {
         if (items.length === 0) return 0

@@ -344,12 +344,9 @@ FocusScope {
                             width: keypadArea.cellW6
                             height: keypadArea.cellH
                             radius: Math.max(3, Math.round(height * 0.25))
-                            border.width: 1
-                            border.color: isSel ? "#FFFFFF" : "#6F92C4"
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: isSel ? ComcastTheme.pillYellowTop : "#3A66AE" }
-                                GradientStop { position: 1.0; color: isSel ? ComcastTheme.pillYellowBot : "#1C3B73" }
-                            }
+                            border.width: 2
+                            border.color: isSel ? ComcastTheme.pillSelRimLight : ComcastTheme.pillRimLight
+                            color: isSel ? ComcastTheme.pillFillYellow : ComcastTheme.pillFillBlue
 
                             Text {
                                 anchors.centerIn: parent
@@ -373,12 +370,9 @@ FocusScope {
                             width: keypadArea.cellW4
                             height: keypadArea.cellH
                             radius: Math.max(3, Math.round(height * 0.28))
-                            border.width: 1
-                            border.color: isSel ? "#FFFFFF" : "#8BB0DF"
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: isSel ? ComcastTheme.pillYellowTop : "#4C79BC" }
-                                GradientStop { position: 1.0; color: isSel ? ComcastTheme.pillYellowBot : "#254A8A" }
-                            }
+                            border.width: 2
+                            border.color: isSel ? ComcastTheme.pillSelRimLight : ComcastTheme.pillRimLight
+                            color: isSel ? ComcastTheme.pillFillYellow : "#345E9E"
 
                             Text {
                                 anchors.centerIn: parent

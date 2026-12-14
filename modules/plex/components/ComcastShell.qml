@@ -78,15 +78,12 @@ Item {
     // FULL-BLEED HORIZONTAL CHROME BANDS (edge-to-edge on 16:9 and 4:3 alike)
     // =========================================================================
 
-    // Band 1: Top Navy Header full-bleed backdrop
+    // Band 1: Top Navy Header full-bleed backdrop (flat authentic DCT navy #1A3665)
     Rectangle {
         x: 0; y: 0
         width: shellRoot.width
         height: shellRoot.headerH
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: ComcastTheme.headerTop }
-            GradientStop { position: 1.0; color: ComcastTheme.headerBottom }
-        }
+        color: ComcastTheme.headerTop
     }
 
     // Band 2: Middle Metallic Steel-Blue Info Banner full-bleed backdrop
@@ -96,10 +93,10 @@ Item {
         height: shellRoot.bannerH
         gradient: Gradient {
             GradientStop { position: 0.00; color: ComcastTheme.bannerStop0 }
-            GradientStop { position: 0.08; color: ComcastTheme.bannerStop1 }
-            GradientStop { position: 0.54; color: ComcastTheme.bannerStop2 }
-            GradientStop { position: 0.90; color: ComcastTheme.bannerStop3 }
-            GradientStop { position: 0.96; color: ComcastTheme.bannerStop4 }
+            GradientStop { position: 0.14; color: ComcastTheme.bannerStop1 }
+            GradientStop { position: 0.52; color: ComcastTheme.bannerStop2 }
+            GradientStop { position: 0.86; color: ComcastTheme.bannerStop3 }
+            GradientStop { position: 0.95; color: ComcastTheme.bannerStop4 }
             GradientStop { position: 1.00; color: ComcastTheme.bannerStop5 }
         }
     }
@@ -116,19 +113,15 @@ Item {
         width: shellRoot.width
         height: Math.max(1, Math.round(shellRoot.stageH * 0.003))
         color: ComcastTheme.grooveHighlight
-        opacity: 0.85
+        opacity: 0.80
     }
 
-    // Band 3: Main Lower Navy Body full-bleed backdrop
+    // Band 3: Main Lower Navy Body full-bleed backdrop (flat solid #1A3665)
     Rectangle {
         x: 0; y: shellRoot.bodyY
         width: shellRoot.width
         height: shellRoot.bodyH
-        gradient: Gradient {
-            GradientStop { position: 0.00; color: ComcastTheme.bodyTop }
-            GradientStop { position: 0.52; color: ComcastTheme.bodyMid }
-            GradientStop { position: 1.00; color: ComcastTheme.bodyBottom }
-        }
+        color: ComcastTheme.bodyTop
     }
 
     // Crisp horizontal bevel seam beneath Info Banner / PiP into Main Body
@@ -139,32 +132,16 @@ Item {
         color: ComcastTheme.grooveDark
     }
 
-    // Band 4: Bottom Metallic Steel-Blue Chrome Footer full-bleed backdrop
+    // Band 4: Bottom Metallic Steel-Blue Chrome Footer (top-lit rounded bar)
     Rectangle {
         x: 0; y: shellRoot.footerY
         width: shellRoot.width
         height: shellRoot.footerH
         gradient: Gradient {
-            GradientStop { position: 0.00; color: ComcastTheme.footerTop }
-            GradientStop { position: 0.45; color: ComcastTheme.footerMid }
+            GradientStop { position: 0.00; color: "#2D4F7D" }
+            GradientStop { position: 0.18; color: ComcastTheme.footerTop }
+            GradientStop { position: 0.56; color: ComcastTheme.footerMid }
             GradientStop { position: 1.00; color: ComcastTheme.footerBottom }
-        }
-
-        // Top dark groove + icy highlight line
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: Math.max(1, Math.round(shellRoot.stageH * 0.004))
-            color: ComcastTheme.grooveDark
-        }
-        Rectangle {
-            y: Math.max(1, Math.round(shellRoot.stageH * 0.004))
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: Math.max(1, Math.round(shellRoot.stageH * 0.004))
-            color: "#98BCEB"
-            opacity: 0.85
         }
     }
 
@@ -218,30 +195,22 @@ Item {
                     color: "#80050E1E"
                 }
 
-                // Beveled red badge body
+                // Authentic crisp flat red square badge with subtle bevel border
                 Rectangle {
                     anchors.fill: parent
-                    radius: Math.max(2, Math.round(parent.height * 0.08))
-                    border.width: Math.max(1, Math.round(parent.height * 0.035))
-                    border.color: ComcastTheme.badgeRedBorder
-                    gradient: Gradient {
-                        GradientStop { position: 0.00; color: ComcastTheme.badgeRedTop }
-                        GradientStop { position: 0.55; color: ComcastTheme.badgeRedMid }
-                        GradientStop { position: 1.00; color: ComcastTheme.badgeRedBottom }
-                    }
+                    radius: Math.max(2, Math.round(parent.height * 0.07))
+                    color: ComcastTheme.badgeRed
+                    border.width: Math.max(1, Math.round(parent.height * 0.03))
+                    border.color: ComcastTheme.badgeRedLight
 
-                    // Top/left glossy highlight sheen
+                    // Subtle bottom-right bevel shade
                     Rectangle {
-                        anchors.top: parent.top
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.margins: 1
-                        height: Math.round(parent.height * 0.42)
-                        radius: Math.max(1, parent.radius - 1)
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: "#58FF9A95" }
-                            GradientStop { position: 1.0; color: "#00FF9A95" }
-                        }
+                        anchors.bottom: parent.bottom
+                        height: Math.max(2, Math.round(parent.height * 0.04))
+                        color: ComcastTheme.badgeRedDark
+                        opacity: 0.65
                     }
 
                     // Stacked badge typography
@@ -252,24 +221,20 @@ Item {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: shellRoot.badgeMode === "tv_guide" ? "TV" : "ON"
-                            color: ComcastTheme.textWhite
+                            color: "#FFFFFF"
                             font.family: shellRoot.fontBold
                             font.bold: true
                             font.pixelSize: Math.max(10, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.52 : 0.46)))
-                            style: Text.Raised
-                            styleColor: "#7A0A08"
                         }
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: shellRoot.badgeMode === "tv_guide" ? "GUIDE" : "DEMAND"
-                            color: ComcastTheme.textWhite
+                            color: "#FFFFFF"
                             font.family: shellRoot.fontNarrow
                             font.bold: true
                             font.pixelSize: Math.max(8, Math.round(redBadge.height * (shellRoot.badgeMode === "tv_guide" ? 0.34 : 0.29)))
                             font.letterSpacing: shellRoot.badgeMode === "tv_guide" ? 0.4 : 0.2
-                            style: Text.Raised
-                            styleColor: "#7A0A08"
                         }
                     }
                 }
