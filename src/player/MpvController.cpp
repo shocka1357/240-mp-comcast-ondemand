@@ -29,6 +29,7 @@ MpvController::MpvController(const QString &appRoot, const QString &dataRoot,
     , m_inputConfPath(QDir::tempPath() + "/240mp-input.conf")
     , m_logFilePath(QDir::tempPath() + "/240mp-mpv.log")
     , m_subInfoPath(QDir::tempPath() + "/240mp-mpv-subinfo.json")
+    , m_osdMetaPath(QDir::tempPath() + "/240mp-mpv-osdmeta.json")
 {
     m_videoProfile = detectVideoProfile();
     qInfo("[MpvController] video profile: %s",
@@ -97,6 +98,111 @@ MpvController::~MpvController() {
         m_handoff->releaseNow(QLatin1String(kHandoffOwner));
 }
 
+QString MpvController::redactSensitiveUrl(const QString &text) {
+    QString safe = text;
+    safe.replace(QRegularExpression("Api[_-]?Key=[^&\\s]+", QRegularExpression::CaseInsensitiveOption), "ApiKey=REDACTED");
+    safe.replace(QRegularExpression("X-Plex-Token[=:][^&\\s]+", QRegularExpression::CaseInsensitiveOption), "X-Plex-Token=REDACTED");
+    safe.replace(QRegularExpression("X-Plex-Client-Identifier[=:][^&\\s]+", QRegularExpression::CaseInsensitiveOption), "X-Plex-Client-Identifier=REDACTED");
+    safe.replace(QRegularExpression("X-Plex-Session-Identifier[=:][^&\\s]+", QRegularExpression::CaseInsensitiveOption), "X-Plex-Session-Identifier=REDACTED");
+    safe.replace(QRegularExpression("Token=\"[^\"]+\""), "Token=\"REDACTED\"");
+    return safe;
+}
+
+QString MpvController::sanitizeTitle(const QString &rawTitle) {
+    QString s = rawTitle;
+    s.replace(QLatin1Char('\r'), QLatin1Char(' '));
+    s.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    s = s.simplified();
+    if (s.isEmpty())
+        return {};
+
+    // Never allow raw URLs or Plex/API query strings to leak into mpv's title or OSD.
+    static const QRegularExpression urlRe(QStringLiteral("^(https?|rtsp|rtmp)://"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression queryLeakRe(
+        QStringLiteral("[?&](X-Plex-[^\\s]*|Api[_-]?Key=[^\\s]*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (urlRe.match(s).hasMatch()) {
+        const QUrl u(s);
+        s = QFileInfo(u.path()).completeBaseName().simplified();
+    } else if (queryLeakRe.match(s).hasMatch()) {
+        const int qPos = s.indexOf(QLatin1Char('?'));
+        if (qPos >= 0)
+            s = s.left(qPos).simplified();
+    }
+
+    // Drop generic Plex stream filenames if a raw path slipped through.
+    static const QRegularExpression genericFileRe(
+        QStringLiteral("^(file|start|index|master|stream|video)\\.(mkv|mp4|m3u8|ts|avi|mov|webm)$"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (genericFileRe.match(s).hasMatch())
+        return {};
+
+    return s;
+}
+
+QJsonObject MpvController::buildSanitizedMetaJson(const QVariantMap &mediaMeta) {
+    QJsonObject obj;
+    const auto putClean = [&](const char *key, const QString &val) {
+        QString s = val;
+        s.replace(QLatin1Char('\r'), QLatin1Char(' '));
+        s.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        s = s.simplified();
+        // Strip any accidental sensitive query parameters.
+        if (s.contains(QStringLiteral("X-Plex-"), Qt::CaseInsensitive))
+            s = redactSensitiveUrl(s);
+        if (!s.isEmpty())
+            obj.insert(QLatin1String(key), s);
+    };
+
+    const QString cleanTitle = sanitizeTitle(mediaMeta.value(QStringLiteral("title")).toString());
+    if (!cleanTitle.isEmpty())
+        obj.insert(QStringLiteral("title"), cleanTitle);
+
+    putClean("subtitle",      mediaMeta.value(QStringLiteral("subtitle")).toString());
+    putClean("channel_label", mediaMeta.value(QStringLiteral("channel_label")).toString());
+    putClean("source_badge",  mediaMeta.value(QStringLiteral("source_badge")).toString());
+    putClean("time_slot",     mediaMeta.value(QStringLiteral("time_slot")).toString());
+    putClean("rating",        mediaMeta.value(QStringLiteral("rating")).toString());
+    putClean("summary",       mediaMeta.value(QStringLiteral("summary")).toString());
+
+    const QString yearStr = mediaMeta.value(QStringLiteral("year")).toString().trimmed();
+    if (!yearStr.isEmpty() && yearStr != QStringLiteral("0"))
+        obj.insert(QStringLiteral("year"), yearStr);
+
+    if (mediaMeta.value(QStringLiteral("is_live")).toBool())
+        obj.insert(QStringLiteral("is_live"), true);
+
+    const int durationMs = mediaMeta.value(QStringLiteral("duration_ms")).toInt();
+    if (durationMs > 0)
+        obj.insert(QStringLiteral("duration_ms"), durationMs);
+
+    return obj;
+}
+
+void MpvController::updateMediaMetadata(const QVariantMap &mediaMeta) {
+    const QJsonObject metaObj = buildSanitizedMetaJson(mediaMeta);
+    if (metaObj.isEmpty())
+        return;
+
+    const QByteArray payload = QJsonDocument(metaObj).toJson(QJsonDocument::Compact);
+    {
+        QFile mf(m_osdMetaPath);
+        if (mf.open(QFile::WriteOnly | QFile::Truncate)) {
+            mf.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+            mf.write(payload);
+            mf.close();
+        }
+    }
+
+    if (m_ipc->state() == QLocalSocket::ConnectedState) {
+        const QString title = metaObj.value(QStringLiteral("title")).toString();
+        if (!title.isEmpty())
+            sendCommand({"set_property", "force-media-title", title});
+        sendCommand({"script-message", "240mp-osd-meta", QString::fromUtf8(payload)});
+    }
+}
+
 void MpvController::loadAndPlay(const QString &url, float startSeconds,
                                  int audioTrack, int subTrack,
                                  const QStringList &subFiles,
@@ -106,7 +212,7 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
                                  const QString &oscMode, bool shuffle,
                                  const QStringList &subTitles, float imageDurationSec,
                                  bool imageContent, const QStringList &extraArgs, const QString &jellyfinToken,
-                                 const QStringList &extraUrls) {
+                                 const QStringList &extraUrls, const QVariantMap &mediaMeta) {
     if (m_process) {
         m_process->disconnect();
         if (m_process->state() != QProcess::NotRunning) {
@@ -149,10 +255,7 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
         QFile lf(m_logFilePath);
         if (lf.open(QFile::Append | QFile::Text)) {
             lf.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-            QString safeUrl = url;
-            safeUrl.replace(QRegularExpression("Api[_-]?Key=[^&\\s]+", QRegularExpression::CaseInsensitiveOption), "ApiKey=REDACTED");
-            safeUrl.replace(QRegularExpression("X-Plex-Token[=:][^&\\s]+"), "X-Plex-Token=REDACTED");
-            safeUrl.replace(QRegularExpression("Token=\"[^\"]+\""), "Token=\"REDACTED\"");
+            QString safeUrl = redactSensitiveUrl(url);
             lf.write(QString("\n=== 240-MP session start %1 ===\n    url: %2\n\n")
                          .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
                          .arg(safeUrl)
@@ -236,9 +339,12 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
     // playback with spurious 401/400 errors — disabled unless the caller
     // explicitly opts in via extraArgs (e.g. YouTube passes --ytdl=yes).
     bool ytdlEnabled = false;
+    bool hasForceTitle = false;
     for (const QString &a : extraArgs) {
         if (a == QLatin1String("--ytdl") || a.startsWith(QLatin1String("--ytdl=")))
             ytdlEnabled = true;
+        if (a.startsWith(QLatin1String("--force-media-title=")))
+            hasForceTitle = true;
     }
 
     QStringList scriptOpts;
@@ -250,6 +356,33 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
     // --panscan would blank the video (Pi 3 overlay path, 1080p Playback ON).
     if (cropUnavailable())
         scriptOpts << QStringLiteral("hide-crop=1");
+
+    // Hand the OSC clean structured playback metadata (title, subtitle, channel
+    // label, time slot, rating, synopsis) via a JSON file so arbitrary punctuation
+    // and commas never break mpv's comma-delimited --script-opts parser.
+    QFile::remove(m_osdMetaPath);
+    const QJsonObject metaObj = buildSanitizedMetaJson(mediaMeta);
+    QString cleanTitle = metaObj.value(QStringLiteral("title")).toString();
+    if (!metaObj.isEmpty()) {
+        QFile mf(m_osdMetaPath);
+        if (mf.open(QFile::WriteOnly | QFile::Truncate)) {
+            mf.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+            mf.write(QJsonDocument(metaObj).toJson(QJsonDocument::Compact));
+            mf.close();
+            scriptOpts << QString("osdmeta-file=%1").arg(m_osdMetaPath);
+        }
+    }
+    if (!hasForceTitle) {
+        if (!cleanTitle.isEmpty()) {
+            args << QString("--force-media-title=%1").arg(cleanTitle);
+        } else if (!plexToken.isEmpty() || url.contains(QStringLiteral("X-Plex-"), Qt::CaseInsensitive)) {
+            // Defensive fallback so raw Plex stream URLs (file.mkv?X-Plex-...)
+            // never surface as mpv's media-title even if a caller omits title.
+            const QString fallbackTitle = metaObj.value(QStringLiteral("channel_label")).toString();
+            args << QString("--force-media-title=%1").arg(
+                fallbackTitle.isEmpty() ? QStringLiteral("On Demand") : fallbackTitle);
+        }
+    }
 
     // Hand the OSC a map of external sub-file URL -> friendly track name so it can show
     // the real subtitle name. mpv otherwise titles an external sub from its URL basename
@@ -458,11 +591,7 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
         // approach doesn't apply here; --osd-fonts-dir is provider-independent.
         args << QString("--osd-fonts-dir=%1").arg(m_appRoot + "/assets/fonts");
 #endif
-        QString safeCmd = args.join(" ");
-        // Redact all token forms in debug output
-        safeCmd.replace(QRegularExpression("Api[_-]?Key=[^&\\s]+", QRegularExpression::CaseInsensitiveOption), "ApiKey=REDACTED");
-        safeCmd.replace(QRegularExpression("X-Plex-Token[=:][^&\\s]+"), "X-Plex-Token=REDACTED");
-        safeCmd.replace(QRegularExpression("Token=\"[^\"]+\""), "Token=\"REDACTED\"");
+        QString safeCmd = redactSensitiveUrl(args.join(" "));
         qDebug("[MpvController] desktop launch: mpv %s", qPrintable(safeCmd));
         m_process->start(bin, args);
         m_connectTimer->start();

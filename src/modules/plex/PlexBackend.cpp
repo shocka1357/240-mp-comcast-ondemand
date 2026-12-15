@@ -2801,7 +2801,9 @@ void PlexBackend::request_transcode(const QString &ratingKey, const QString &par
         } else {
             streamUrl = reply->url().toString();
         }
-        qDebug() << "[Plex] Transcode stream URL for mpv:" << streamUrl;
+        QUrl safeLogUrl(streamUrl);
+        safeLogUrl.setQuery(QString());
+        qDebug() << "[Plex] Transcode stream URL for mpv:" << safeLogUrl.toString();
         emit streamUrlReady(streamUrl, token);
     });
 }
@@ -2990,6 +2992,60 @@ void PlexBackend::tune_channel(const QString &channelId, const QString &sessionI
         m_liveSessionId   = sessionId;
         m_liveStartedMs   = QDateTime::currentMSecsSinceEpoch();
 
+        // Extract live airing program metadata (show/episode title, time window,
+        // content rating, synopsis) so LivePlayer can populate the Comcast i-Guide
+        // lower-third info banner.
+        auto formatTimeSlot = [](qint64 beginsSec, qint64 endsSec, int durMs) -> QString {
+            if (beginsSec <= 0) return {};
+            if (endsSec <= beginsSec && durMs > 0)
+                endsSec = beginsSec + (durMs / 1000);
+            const QDateTime startDt = QDateTime::fromSecsSinceEpoch(beginsSec).toLocalTime();
+            auto fmtHalf = [](const QTime &t, bool withSuffix) -> QString {
+                int h = t.hour() % 12;
+                if (h == 0) h = 12;
+                const QString suffix = (t.hour() >= 12) ? QStringLiteral("p") : QStringLiteral("a");
+                const QString hm = (t.minute() == 0)
+                    ? QString::number(h)
+                    : QString("%1:%2").arg(h).arg(t.minute(), 2, 10, QLatin1Char('0'));
+                return withSuffix ? (hm + suffix) : hm;
+            };
+            if (endsSec <= beginsSec)
+                return fmtHalf(startDt.time(), true);
+            const QDateTime endDt = QDateTime::fromSecsSinceEpoch(endsSec).toLocalTime();
+            const bool sameHalf = (startDt.time().hour() >= 12) == (endDt.time().hour() >= 12);
+            return fmtHalf(startDt.time(), !sameHalf) + QStringLiteral("-") + fmtHalf(endDt.time(), true);
+        };
+
+        QVariantMap liveInfo;
+        const QString showTitle  = meta["grandparentTitle"].toString().trimmed();
+        const QString progTitle  = meta["title"].toString().trimmed();
+        const int     seasonNum  = meta["parentIndex"].toInt();
+        const int     episodeNum = meta["index"].toInt();
+        const qint64  beginsAt   = meta["beginsAt"].toVariant().toLongLong();
+        const qint64  endsAt     = meta["endsAt"].toVariant().toLongLong();
+
+        if (!showTitle.isEmpty()) {
+            liveInfo.insert(QStringLiteral("title"), showTitle);
+            QString epSub;
+            if (seasonNum > 0 && episodeNum > 0) {
+                epSub = QString("S%1E%2").arg(seasonNum, 2, 10, QLatin1Char('0'))
+                                         .arg(episodeNum, 2, 10, QLatin1Char('0'));
+                if (!progTitle.isEmpty()) epSub += QStringLiteral(" \u00B7 ") + progTitle;
+            } else if (!progTitle.isEmpty() && progTitle != showTitle) {
+                epSub = progTitle;
+            }
+            if (!epSub.isEmpty()) liveInfo.insert(QStringLiteral("subtitle"), epSub);
+        } else if (!progTitle.isEmpty()) {
+            liveInfo.insert(QStringLiteral("title"), progTitle);
+        }
+        const QString timeSlot = formatTimeSlot(beginsAt, endsAt, m_liveDurationMs);
+        if (!timeSlot.isEmpty()) liveInfo.insert(QStringLiteral("timeSlot"), timeSlot);
+        const QString contentRating = meta["contentRating"].toString().trimmed();
+        if (!contentRating.isEmpty()) liveInfo.insert(QStringLiteral("contentRating"), contentRating);
+        const QString summary = meta["summary"].toString().trimmed();
+        if (!summary.isEmpty()) liveInfo.insert(QStringLiteral("summary"), summary);
+        if (m_liveDurationMs > 0) liveInfo.insert(QStringLiteral("duration"), m_liveDurationMs);
+
         // Start the HLS transcode against the tuned path. Reuses the universal
         // transcoder + master-m3u8 parse from request_transcode.
         QString uri = serverUrl(), token = serverToken();
@@ -3017,7 +3073,7 @@ void PlexBackend::tune_channel(const QString &channelId, const QString &sessionI
         req.setRawHeader("X-Plex-Platform", "Chrome");
         auto *startReply = m_nam->get(req);
         ignoreSslErrors(startReply);
-        connect(startReply, &QNetworkReply::finished, this, [this, startReply, token]() {
+        connect(startReply, &QNetworkReply::finished, this, [this, startReply, token, liveInfo]() {
             startReply->deleteLater();
             if (startReply->error() != QNetworkReply::NoError) {
                 emit errorOccurred("LIVE STREAM FAILED: " + startReply->errorString()); return;
@@ -3036,7 +3092,10 @@ void PlexBackend::tune_channel(const QString &channelId, const QString &sessionI
             } else {
                 streamUrl = startReply->url().toString();
             }
-            qDebug() << "[Plex] Live stream URL for mpv:" << streamUrl;
+            QUrl safeLogUrl(streamUrl);
+            safeLogUrl.setQuery(QString());
+            qDebug() << "[Plex] Live stream URL for mpv:" << safeLogUrl.toString();
+            emit liveProgramInfoReady(liveInfo);
             emit streamUrlReady(streamUrl, token);
         });
     });

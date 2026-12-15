@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QJsonArray>
 #include <QStringList>
+#include <QVariantMap>
 
 class AppCore;
 class DisplayHandoff;
@@ -42,7 +43,9 @@ public:
                                   bool imageContent = false,
                                   const QStringList &extraArgs = {},
                                   const QString &jellyfinToken = {},
-                                  const QStringList &extraUrls = {});
+                                  const QStringList &extraUrls = {},
+                                  const QVariantMap &mediaMeta = {});
+    Q_INVOKABLE void updateMediaMetadata(const QVariantMap &mediaMeta);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void seekTo(int positionMs);
     Q_INVOKABLE void sendKey(const QString &key);
@@ -115,6 +118,10 @@ private:
     // value for --video-output-levels ("limited"/"full"), or empty on Auto/unset.
     QString videoOutputLevels() const;
 
+    static QString sanitizeTitle(const QString &rawTitle);
+    static QString redactSensitiveUrl(const QString &text);
+    static QJsonObject buildSanitizedMetaJson(const QVariantMap &mediaMeta);
+
     // Owner token handed to DisplayHandoff, so the app can tell who has the screen.
     static constexpr const char *kHandoffOwner = "mpv";
 
@@ -133,6 +140,7 @@ private:
     QString       m_inputConfPath;
     QString       m_logFilePath;
     QString       m_subInfoPath;       // JSON map: external sub URL -> friendly name (for the OSC)
+    QString       m_osdMetaPath;       // JSON object: clean playback metadata for mpv-osc.lua
     QString       m_lastEndFileReason;  // mpv end-file "reason" for the current session
     // Set when this session passed --start; cleared once mpv has applied it. See
     // onIpcReadyRead's playback-restart handling for why the option can't just stay set.
