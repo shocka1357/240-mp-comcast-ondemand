@@ -1,19 +1,21 @@
 -- Classic Comcast i-Guide & DVR/On Demand Playback Overlays for 240-MP
 --
--- Implements two authentic Motorola DCT / Comcast overlays:
---   1. Classic Comcast i-Guide Royal-Blue Lower-Third Info Banner
---      (Header with Show/Movie title + Channel/Source | Clock, lower royal-blue
---       body with time slot/progress, white-bordered TV/MPAA rating box, 2-line
---       wrapped program synopsis, slim seek bar, and interactive Audio /
---       Subtitles / Crop / Skip / Stop pill controls).
---   2. Classic Comcast DVR / On Demand Green-Bar Transport / Scrubbing Bar
---      (Slim dark-teal title header + iconic white ON play-in-O / LIVE / YT badge,
---       glossy blue transport bar with 0:00 .. total runtime and full green bar
---       with bright white vertical playhead, plus hanging blue transport tab
---       showing current timestamp + recessed Play/Pause/FF/REW icon box).
---
--- Preserves all 240-MP controls: Seek, Play/Pause, Skip Intro/Credits, Audio,
--- Subtitles, Crop, Playlist Prev/Next, Stop, and volume-bar coexistence.
+-- Implements 1:1 replicas of the classic Motorola DCT / Comcast cable-box OSDs:
+--   1. Classic Comcast i-Guide Royal-Blue Lower-Third Info Banner ("info" mode)
+--      Full-width edge-to-edge electric royal-blue lower-third banner with glossy
+--      top header (Title on left, "Channel | Clock" on right), recessed cobalt
+--      seam, bright electric-blue body with time slot/subtitle, solid white
+--      rounded-square TV/MPAA rating badge with blue bold lettering, and 2 large
+--      full-width lines of condensed synopsis — zero media-player chrome.
+--   2. Classic Comcast DVR / On Demand Green-Bar Scrubber ("transport" mode)
+--      Soft translucent ocean-teal title strip with iconic white ON play-in-O
+--      (or LIVE / YT) badge, glossy steel-cerulean transport bar with 0:00 ..
+--      runtime and chunky emerald-green track + tall white playhead needle, plus
+--      hanging bottom-lit blue transport tab with timestamp and recessed teal
+--      Play / Pause / FF / REW vector icon box.
+--   3. On-Demand Track & Playback Controls Drawer ("controls" mode, DOWN / m)
+--      Separate interactive controls bar preserving all 240-MP controls:
+--      Skip Intro/Credits, Audio, Subtitles, Crop, Playlist Prev/Next, Stop.
 
 local assdraw  = require 'mp.assdraw'
 local mp_utils = require 'mp.utils'
@@ -71,7 +73,6 @@ local function load_meta_from_opts()
         end
     end
 
-    -- Direct script-opts overrides (useful for CLI/test launches as well).
     local function opt_any(...)
         local n = select("#", ...)
         for i = 1, n do
@@ -103,8 +104,8 @@ end
 load_meta_from_opts()
 
 -- ── Script state & options ───────────────────────────────────────────────────
-local osd_mode      = "none" -- "none" | "info" | "transport"
-local focus_row     = 1      -- 0: Seek Bar, 1: Interactive Buttons (in "info" mode)
+local osd_mode      = "none" -- "none" | "info" | "transport" | "controls"
+local focus_row     = 1      -- 0: Seek Bar, 1: Interactive Buttons (in "controls" mode)
 local focus_btn     = 1
 local update_timer  = nil
 local idle_timer    = nil
@@ -118,6 +119,7 @@ local INFO_TIMEOUT       = 5.5
 local STARTUP_TIMEOUT    = 4.0
 local TRANSPORT_TIMEOUT  = 4.0
 local PAUSED_TIMEOUT     = 7.0
+local CONTROLS_TIMEOUT   = 5.5
 
 local sub_cycle        = mp.get_opt("sub-cycle") == "1"
 local audio_cycle      = mp.get_opt("audio-cycle") == "1"
@@ -132,68 +134,125 @@ local preview_dur      = tonumber(mp.get_opt("osc-preview-dur") or "")
 local preview_audio    = mp.get_opt("osc-preview-audio")
 local preview_sub      = mp.get_opt("osc-preview-sub")
 
--- ── Color Palettes in ASS BGR (&HBBGGRR&) format ─────────────────────────────
--- Shared
+-- ── Exact Sampled Color Palettes in ASS BGR (&HBBGGRR&) format ───────────────
 local C_WHITE          = "&HFFFFFF&"
-local C_SOFT_WHITE     = "&HFCF7F4&" -- #F4F7FC
+local C_IG_TEXT        = "&HFFF5EE&" -- #EEF5FF crisp CRT cable white
+local C_IG_SHADOW      = "&H3A0C04&" -- #040C3A soft dark-cobalt shadow
+local C_TR_TEXT        = "&HF4EFE4&" -- #E4EFF4 slightly cool off-white
+local C_TR_SHADOW      = "&H221306&" -- #061322 soft dark-teal shadow
 local C_DARK_TEXT      = "&H1C1511&" -- #11151C
-local C_SHADOW         = "&H280E03&" -- #030E28
 
--- Overlay 1: Classic Comcast i-Guide Royal-Blue Lower-Third Info Banner
-local IG_OUTER_DARK    = "&H361305&" -- #051336
-local IG_HDR_HILITE    = "&HFAAC72&" -- #72ACFA top glossy edge
-local IG_HDR_BAND0     = "&HE26C2C&" -- #2C6CE2 bright upper sheen
-local IG_HDR_BAND1     = "&HD0581D&" -- #1D58D0 classic royal blue
-local IG_HDR_BAND2     = "&HBA4714&" -- #1447BA deeper royal blue
-local IG_HDR_BAND3     = "&HA0390E&" -- #0E39A0 bottom of header bar
-local IG_DIV_DARK      = "&H3E1505&" -- #05153E crisp header/body separator
-local IG_DIV_HILITE    = "&HD86C34&" -- #346CD8 subtle body top sheen
-local IG_BODY_BAND0    = "&HB64011&" -- #1140B6 rich body upper blue
-local IG_BODY_BAND1    = "&HA2350D&" -- #0D35A2 rich body mid blue
-local IG_BODY_BAND2    = "&H8C2B0A&" -- #0A2B8C rich body lower blue
-local IG_BODY_BAND3    = "&H742207&" -- #072274 subtle bottom depth
-local IG_SIDE_RIM      = "&HD06A32&" -- #326AD0 side vertical bevel
-local IG_MUTED         = "&HFCE0CA&" -- #CAE0FC muted blue metadata text
-local IG_PILL_BLUE     = "&H9E4B1D&" -- #1D4B9E flat i-Guide pill fill
-local IG_PILL_RIM      = "&HE4BC9F&" -- #9FBCE4 pill border
-local IG_YELLOW_FILL   = "&H86ECF8&" -- #F8EC86 Comcast butter-yellow focus
-local IG_RATING_BG     = "&H8C2B0A&" -- #0A2B8C inside TV rating box
-local IG_BAR_BG        = "&H5E1E07&" -- #071E5E recessed slim bar
-local IG_BAR_GREEN     = "&H489C18&" -- #189C48 classic green fill
+-- Overlay 1: Exact sampled electric royal-blue stops from i-Guide reference
+local IG_TOP_EDGE      = "&HFF9458&" -- #5894FF crisp glossy top highlight
+local IG_HDR_BANDS     = {
+    "&HF76D32&", -- #326DF7
+    "&HF65D28&", -- #285DF6
+    "&HF45222&", -- #2252F4
+    "&HEB441C&", -- #1C44EB
+    "&HE83A16&", -- #163AE8
+    "&HDE3312&", -- #1233DE
+    "&HD43011&", -- #1130D4
+    "&HC8240B&", -- #0B24C8
+    "&HBD220A&", -- #0A22BD
+    "&HB01B07&", -- #071BB0
+}
+local IG_SEAM_TOP      = "&H881607&" -- #071688
+local IG_SEAM_MID      = "&H721205&" -- #051272 recessed cobalt seam
+local IG_SEAM_BOT      = "&HA8250D&" -- #0D25A8
+local IG_BODY_BANDS    = {
+    "&HD23A15&", -- #153AD2
+    "&HE23715&", -- #1537E2
+    "&HE63816&", -- #1638E6
+    "&HE93915&", -- #1539E9 bright electric royal blue body
+    "&HE83715&", -- #1537E8
+    "&HE03513&", -- #1335E0
+    "&HDA3212&", -- #1232DA
+    "&HD53011&", -- #1130D5 stays bright cobalt to bottom
+}
+local IG_BOT_EDGE0     = "&H8A1B08&" -- #081B8A thin soft dark-blue bottom bevel
+local IG_BOT_EDGE1     = "&H480D03&" -- #030D48 bottom anchor
 
--- Overlay 2: Classic Comcast DVR / On Demand Green-Bar Transport / Scrubbing Bar
-local TR_OUTER_DARK    = "&H221404&" -- #041422 dark outer border
-local TR_TEAL_RIM      = "&H94742E&" -- #2E7494 top teal highlight bevel
-local TR_TEAL_BAND0    = "&H6C4D0E&" -- #0E4D6C top dark-teal sheen
-local TR_TEAL_BAND1    = "&H5A3E0A&" -- #0A3E5A mid dark-teal
-local TR_TEAL_BAND2    = "&H442D07&" -- #072D44 bottom dark-teal
-local TR_MID_HILITE    = "&HE2A65A&" -- #5AA6E2 bright blue bevel under header
-local TR_MID_BAND0     = "&HCC873E&" -- #3E87CC glossy blue top sheen
-local TR_MID_BAND1     = "&HB4641E&" -- #1E64B4 glossy blue upper-mid
-local TR_MID_BAND2     = "&H964B11&" -- #114B96 glossy blue lower-mid
-local TR_MID_BAND3     = "&H78380B&" -- #0B3878 glossy blue bottom
-local TR_MID_BOT_RIM   = "&HB86E2C&" -- #2C6EB8 bottom highlight rim
-local TR_GRN_GROOVE    = "&H142605&" -- #052614 dark green groove border
-local TR_GRN_TOP       = "&H50A820&" -- #20A850 green track top sheen
-local TR_GRN_MID       = "&H367E0E&" -- #0E7E36 iconic Comcast green body
-local TR_GRN_BOT       = "&H265A08&" -- #085A26 green track bottom shade
-local TR_GRN_PLAY_TOP  = "&H5EC028&" -- #28C05E played portion top highlight
-local TR_GRN_PLAY_MID  = "&H449616&" -- #169644 played portion mid emerald
-local TR_GRN_PLAY_BOT  = "&H30720C&" -- #0C7230 played portion bottom shade
-local TR_PLAYHEAD_GLOW = "&HD4F2C4&" -- #C4F2D4 subtle white-green playhead glow
-local TR_TAB_RIM       = "&HC89050&" -- #5090C8 hanging tab rim
-local TR_TAB_BAND0     = "&HAE6522&" -- #2265AE tab upper blue
-local TR_TAB_BAND1     = "&H924D16&" -- #164D92 tab center blue
-local TR_TAB_BAND2     = "&HB66C2A&" -- #2A6CB6 tab bottom sheen
-local TR_BOX_BG        = "&H4C3006&" -- #06304C recessed transport icon box
-local TR_BOX_SHADOW    = "&H2C1A03&" -- #031A2C recessed box top/left shadow
-local TR_BOX_HILITE    = "&HBA8846&" -- #4688BA recessed box bottom/right rim
-local TR_LIVE_RED      = "&H2B2BE6&" -- #E62B2B live dot red
+-- Solid white rounded-square TV/Content rating badge with electric-blue text
+local IG_BADGE_FILL    = "&HFFF1E4&" -- #E4F1FF crisp white/pale-ice square
+local IG_BADGE_TEXT    = "&H9E240B&" -- #0B249E bold royal-blue stacked letters
+local IG_BADGE_SHADOW  = "&H781A07&" -- #071A78 subtle dark-blue drop shadow
+
+-- Controls Drawer accent colors
+local CT_PILL_BLUE     = "&HBF4518&" -- #1845BF
+local CT_PILL_RIM      = "&HF8CC9E&" -- #9ECCF8
+local CT_YELLOW_FILL   = "&H86ECF8&" -- #F8EC86
+local CT_MUTED         = "&HFFE4CE&" -- #CEE4FF
+local CT_BAR_BG        = "&H7C1E08&" -- #081E7C
+local CT_BAR_GREEN     = "&H448228&" -- #288244
+
+-- Overlay 2: Exact sampled ocean-teal, steel-cerulean & emerald-green stops
+local TR_TEAL_RIM      = "&H7C6632&" -- #32667C soft glowing top rim
+local TR_TEAL_BANDS    = {
+    "&H58421E&", -- #1E4258
+    "&H5B431B&", -- #1B435B
+    "&H5E441A&", -- #1A445E
+    "&H5A4119&", -- #19415A
+    "&H5E441B&", -- #1B445E
+}
+local TR_TEAL_SEAM     = "&H725628&" -- #285672 soft blend into middle bar
+
+local TR_MID_BANDS     = {
+    "&H9C7848&", -- #48789C glossy steel-cerulean top sheen
+    "&H967242&", -- #427296
+    "&H926D3D&", -- #3D6D92
+    "&H8F6737&", -- #37678F
+    "&H8C6131&", -- #31618C
+    "&H845628&", -- #285684
+    "&H7E4D21&", -- #214D7E
+    "&H74441A&", -- #1A4474
+    "&H623613&", -- #133662
+    "&H4A260C&", -- #0C264A soft darkened bottom edge
+}
+local TR_MID_BOT_SOFT  = "&H3A1E08&" -- #081E3A
+
+local TR_GRN_EDGE      = "&H3C4C1D&" -- #1D4C3C subtle soft groove (no black)
+local TR_GRN_BANDS     = {
+    "&H4D6D2F&", -- #2F6D4D top blend
+    "&H427130&", -- #307142
+    "&H407331&", -- #317340 exact Comcast emerald-green body
+    "&H427131&", -- #317142
+    "&H466F30&", -- #306F46
+    "&H465724&", -- #245746 soft bottom shade
+}
+local TR_GRN_PLAY_BANDS = {
+    "&H547E35&", -- #357E54 subtly brighter played portion
+    "&H4A8537&", -- #37854A
+    "&H488838&", -- #388848
+    "&H4A8437&", -- #37844A
+    "&H4D7E35&", -- #357E4D
+    "&H4A672A&", -- #2A674A
+}
+local TR_PLAYHEAD_GLOW = "&HCFF5C0&" -- #C0F5CF subtle luminous white-green halo
+local TR_PLAYHEAD_CORE = "&HF4FFF2&" -- #F2FFF4 bright white needle
+
+-- Hanging tab: inverted gradient (darker under main bar -> bright bottom lip)
+local TR_TAB_BANDS     = {
+    "&H673915&", -- #153967 tucked under main bar shadow
+    "&H6C4219&", -- #19426C
+    "&H764C21&", -- #214C76
+    "&H7D5429&", -- #29547D
+    "&H875E33&", -- #335E87
+    "&H91673C&", -- #3C6791
+    "&H9A7146&", -- #46719A
+    "&H9E7B54&", -- #547B9E bright glossy bottom lip
+}
+local TR_TAB_BOT_SOFT  = "&H4B3016&" -- #16304B
+local TR_BOX_FILL      = "&H60441B&" -- #1B4460 recessed teal play-icon box
+local TR_BOX_IN_DARK   = "&H4C3312&" -- #12334C subtle top/left recess
+local TR_BOX_IN_LIGHT  = "&H92764D&" -- #4D7692 subtle bottom/right highlight
+local TR_LIVE_RED      = "&H2B2BE6&" -- #E62B2B
 
 local A_OPAQUE         = "&H00&"
-local A_SLIGHT         = "&H0A&" -- ~96% opacity crisp cable broadcast overlay
-local A_BODY           = "&H0E&" -- ~94% opacity classic royal-blue banner
-local A_GLOW           = "&H78&"
+local A_IG_HDR         = "&H04&" -- ~98% opaque solid cable broadcast blue
+local A_IG_BODY        = "&H06&" -- ~97% opaque solid cable broadcast blue
+local A_TR_TEAL        = "&H12&" -- ~93% soft translucent dark ocean teal
+local A_TR_MID         = "&H0C&" -- ~95% glossy cerulean bar
+local A_TR_TAB         = "&H0E&" -- ~94% hanging tab
 
 -- ── Helper functions ─────────────────────────────────────────────────────────
 local function ass_escape(s)
@@ -215,7 +274,6 @@ local function sanitize_title(raw)
     local s = trim(raw):gsub("[\r\n\t]+", " "):gsub("%s+", " ")
     if s == "" then return "" end
 
-    -- Strip raw URLs or Plex/API query strings defensively
     if s:match("^https?://") or s:match("^rtsp://") or s:match("^rtmp://") then
         s = s:gsub("%?.*$", "")
         s = s:match("([^/]+)$") or ""
@@ -226,7 +284,6 @@ local function sanitize_title(raw)
         s = trim(s:gsub("%?.*$", ""))
     end
 
-    -- Reject generic Plex/HLS stream filenames if a raw URL basename leaked
     local stem = s:lower():match("^([a-z0-9_%-]+)%.[a-z0-9]+$")
     if stem and GENERIC_FILENAMES[stem] then
         return ""
@@ -246,12 +303,11 @@ local function get_clean_title()
     return "On Demand"
 end
 
--- Title for the green transport bar: combines show + SxxExx episode when present
 local function get_transport_title()
     local base = get_clean_title()
     local sub  = trim(meta.subtitle)
     if sub ~= "" and sub:match("^S%d+E%d+") then
-        return base .. "  —  " .. sub
+        return base .. " — " .. sub
     end
     return base
 end
@@ -296,27 +352,21 @@ local function format_time(seconds)
     end
 end
 
--- Compact runtime format for the Comcast green-bar right edge (e.g. 1:46 or 42:15)
-local function format_transport_time(seconds)
-    return format_time(seconds)
-end
-
-local function truncate_px(text, max_px, fs, bold)
+local function truncate_px(text, max_px, fs, char_ratio)
     local s = trim(text)
     if s == "" then return "" end
-    local char_w = fs * (bold and 0.53 or 0.48)
+    local char_w = fs * (char_ratio or 0.44)
     local max_chars = math.max(4, math.floor(max_px / char_w))
     if #s <= max_chars then return s end
     if max_chars <= 3 then return s:sub(1, max_chars) end
     return trim(s:sub(1, max_chars - 3)) .. "..."
 end
 
--- Word-wrap text into at most `max_lines` lines using per-line pixel widths.
-local function wrap_lines(text, line_widths, fs, bold)
+local function wrap_lines(text, line_widths, fs, char_ratio)
     local s = trim(text):gsub("[\r\n\t]+", " "):gsub("%s+", " ")
     if s == "" then return {} end
 
-    local char_w = fs * (bold and 0.52 or 0.475)
+    local char_w = fs * (char_ratio or 0.41)
     local words = {}
     for w in s:gmatch("%S+") do
         words[#words + 1] = w
@@ -339,7 +389,6 @@ local function wrap_lines(text, line_widths, fs, bold)
                 idx = idx + 1
             else
                 if cur == "" then
-                    -- Single very long word: hard-truncate
                     cur = w:sub(1, math.max(1, max_chars - 3)) .. "..."
                     idx = idx + 1
                 end
@@ -347,13 +396,11 @@ local function wrap_lines(text, line_widths, fs, bold)
             end
         end
 
-        -- If this is the last line and words remain, append clean ellipsis
         if line_no == max_lines and idx <= #words then
             if #cur + 3 <= max_chars then
                 cur = cur .. "..."
             else
                 local cut = cur:sub(1, math.max(1, max_chars - 3))
-                -- Prefer breaking cleanly on a space if it doesn't shorten too much
                 local last_sp = cut:match("^(.*)%s+%S*$")
                 if last_sp and #last_sp >= math.floor(max_chars * 0.6) then
                     cut = last_sp
@@ -464,20 +511,20 @@ local function build_left_btns(has_sub, has_pl, bar_w)
     if skip_active then
         btns[#btns + 1] = {
             label = "Skip",
-            width = math.max(54, math.floor(bar_w * 0.105)),
+            width = math.max(58, math.floor(bar_w * 0.105)),
             action = function() mp.commandv("script-message", "skip-segment") end
         }
     end
-    btns[#btns + 1] = {label = "Audio", width = math.max(58, math.floor(bar_w * 0.112)), action = btn_actions[1]}
+    btns[#btns + 1] = {label = "Audio", width = math.max(62, math.floor(bar_w * 0.115)), action = btn_actions[1]}
     if has_sub then
-        btns[#btns + 1] = {label = "Subtitles", width = math.max(76, math.floor(bar_w * 0.148)), action = btn_actions[2]}
+        btns[#btns + 1] = {label = "Subtitles", width = math.max(82, math.floor(bar_w * 0.15)), action = btn_actions[2]}
     end
     if not hide_crop then
-        btns[#btns + 1] = {label = "Crop", width = math.max(52, math.floor(bar_w * 0.098)), action = btn_actions[3]}
+        btns[#btns + 1] = {label = "Crop", width = math.max(56, math.floor(bar_w * 0.10)), action = btn_actions[3]}
     end
     if has_pl then
-        btns[#btns + 1] = {label = "<", width = math.max(30, math.floor(bar_w * 0.055)), action = btn_actions[5]}
-        btns[#btns + 1] = {label = ">", width = math.max(30, math.floor(bar_w * 0.055)), action = btn_actions[6]}
+        btns[#btns + 1] = {label = "<", width = math.max(32, math.floor(bar_w * 0.055)), action = btn_actions[5]}
+        btns[#btns + 1] = {label = ">", width = math.max(32, math.floor(bar_w * 0.055)), action = btn_actions[6]}
     end
     return btns
 end
@@ -508,12 +555,13 @@ local function get_playback_times()
 end
 
 -- ── ASS Drawing Primitives ───────────────────────────────────────────────────
-local function draw_rect(ass, x, y, w, h, fc, fa, bs, bc)
+local function draw_rect(ass, x, y, w, h, fc, fa, bs, bc, ba)
     if w <= 0 or h <= 0 then return end
     ass:new_event()
     ass:pos(x, y)
     if bs and bs > 0 then
-        ass:append(string.format("{\\bord%g\\3c%s\\3a&H00&\\1c%s\\1a%s\\shad0}", bs, bc or fc, fc, fa))
+        ass:append(string.format("{\\bord%g\\3c%s\\3a%s\\1c%s\\1a%s\\shad0}",
+            bs, bc or fc, ba or "&H00&", fc, fa))
     else
         ass:append(string.format("{\\bord0\\1c%s\\1a%s\\shad0}", fc, fa))
     end
@@ -522,13 +570,14 @@ local function draw_rect(ass, x, y, w, h, fc, fa, bs, bc)
     ass:draw_stop()
 end
 
-local function draw_round_rect(ass, x, y, w, h, r, fc, fa, bs, bc)
+local function draw_round_rect(ass, x, y, w, h, r, fc, fa, bs, bc, ba)
     if w <= 0 or h <= 0 then return end
     r = math.min(r, math.floor(w / 2), math.floor(h / 2))
     ass:new_event()
     ass:pos(x, y)
     if bs and bs > 0 then
-        ass:append(string.format("{\\bord%g\\3c%s\\3a&H00&\\1c%s\\1a%s\\shad0}", bs, bc or fc, fc, fa))
+        ass:append(string.format("{\\bord%g\\3c%s\\3a%s\\1c%s\\1a%s\\shad0}",
+            bs, bc or fc, ba or "&H00&", fc, fa))
     else
         ass:append(string.format("{\\bord0\\1c%s\\1a%s\\shad0}", fc, fa))
     end
@@ -537,15 +586,15 @@ local function draw_round_rect(ass, x, y, w, h, r, fc, fa, bs, bc)
     ass:draw_stop()
 end
 
--- Rectangle rounded only on top corners or only on bottom corners
-local function draw_half_round_rect(ass, x, y, w, h, r, round_top, fc, fa, bs, bc)
+local function draw_half_round_rect(ass, x, y, w, h, r, round_top, fc, fa, bs, bc, ba)
     if w <= 0 or h <= 0 then return end
     r = math.min(r, math.floor(w / 2), math.floor(h / 2))
     local c = math.floor(r * 0.5523)
     ass:new_event()
     ass:pos(x, y)
     if bs and bs > 0 then
-        ass:append(string.format("{\\bord%g\\3c%s\\3a&H00&\\1c%s\\1a%s\\shad0}", bs, bc or fc, fc, fa))
+        ass:append(string.format("{\\bord%g\\3c%s\\3a%s\\1c%s\\1a%s\\shad0}",
+            bs, bc or fc, ba or "&H00&", fc, fa))
     else
         ass:append(string.format("{\\bord0\\1c%s\\1a%s\\shad0}", fc, fa))
     end
@@ -570,7 +619,7 @@ local function draw_half_round_rect(ass, x, y, w, h, r, round_top, fc, fa, bs, b
     ass:draw_stop()
 end
 
--- Vertical banded gradient fill inside a rectangle (simulates classic glossy cable sheen)
+-- Vertical banded gradient fill clipped cleanly to a rectangle
 local function draw_vgradient_rect(ass, x, y, w, h, bands, fa)
     local n = #bands
     if n == 0 or w <= 0 or h <= 0 then return end
@@ -579,23 +628,83 @@ local function draw_vgradient_rect(ass, x, y, w, h, bands, fa)
         local next_y = (i == n) and (y + h) or (y + math.floor(h * i / n))
         local bh = next_y - cur_y
         if bh > 0 then
-            draw_rect(ass, x, cur_y, w, bh, bands[i], fa, 0, bands[i])
+            draw_rect(ass, x, cur_y, w, bh, bands[i], fa, 0)
         end
         cur_y = next_y
     end
 end
 
-local function draw_text(ass, x, y, anchor, text, fs, fc, fa, bold, shadow)
-    if not text or text == "" then return end
-    local b  = bold and "\\b1" or "\\b0"
-    local sh = shadow and ("\\shad1.5\\4c" .. C_SHADOW .. "\\4a&H18&") or "\\shad0"
-    ass:new_event()
-    ass:append(string.format(
-        "{\\an%d\\pos(%d,%d)\\fnLiberation Sans%s\\fs%d\\1c%s\\1a%s%s\\bord0}%s",
-        anchor, x, y, b, fs, fc, fa, sh, ass_escape(text)))
+-- Vertical gradient clipped cleanly inside a half-rounded rectangle (1px-smooth corner curves)
+local function draw_vgradient_half_round(ass, x, y, w, h, r, round_top, bands, fa)
+    local n = #bands
+    if n == 0 or w <= 0 or h <= 0 then return end
+    r = math.min(r, math.floor(w / 2), math.floor(h / 2))
+
+    local function band_for_y(rel_y)
+        local idx = math.floor(rel_y * n / h) + 1
+        if idx < 1 then idx = 1 end
+        if idx > n then idx = n end
+        return bands[idx]
+    end
+
+    if round_top then
+        -- 1px scanlines for silky-smooth rounded top corners
+        for dy = 0, r - 1 do
+            local cy = r - (dy + 0.5)
+            local inset = math.max(0, math.floor(r - math.sqrt(math.max(0, r * r - cy * cy)) + 0.5))
+            draw_rect(ass, x + inset, y + dy, w - inset * 2, 1, band_for_y(dy), fa, 0)
+        end
+        -- Full-width gradient bands below the corner radius
+        local cur_y = y + r
+        for i = 1, n do
+            local next_y = (i == n) and (y + h) or (y + math.floor(h * i / n))
+            if next_y > cur_y then
+                draw_rect(ass, x, cur_y, w, next_y - cur_y, bands[i], fa, 0)
+                cur_y = next_y
+            end
+        end
+    else
+        -- Full-width gradient bands above the bottom corner radius
+        local body_end = y + h - r
+        local cur_y = y
+        for i = 1, n do
+            local next_y = math.min(body_end, (i == n) and body_end or (y + math.floor(h * i / n)))
+            if next_y > cur_y then
+                draw_rect(ass, x, cur_y, w, next_y - cur_y, bands[i], fa, 0)
+                cur_y = next_y
+            end
+        end
+        if cur_y < body_end then
+            draw_rect(ass, x, cur_y, w, body_end - cur_y, bands[n], fa, 0)
+        end
+        -- 1px scanlines for silky-smooth rounded bottom corners
+        for dy = 0, r - 1 do
+            local rel_y = (h - r) + dy
+            local cy = (dy + 0.5)
+            local inset = math.max(0, math.floor(r - math.sqrt(math.max(0, r * r - cy * cy)) + 0.5))
+            draw_rect(ass, x + inset, y + rel_y, w - inset * 2, 1, band_for_y(rel_y), fa, 0)
+        end
+    end
 end
 
--- Vector circle (drawn via 4-segment cubic Bezier)
+-- Styled ASS text with font family, condensation (\fscx), and soft drop shadow (ZERO cartoon \bord)
+local function draw_text(ass, x, y, anchor, text, fs, fc, fa, opts)
+    if not text or text == "" then return end
+    opts = opts or {}
+    local font  = opts.font   or "Liberation Sans"
+    local bold  = (opts.bold ~= false) and "\\b1" or "\\b0"
+    local fscx  = opts.fscx   and string.format("\\fscx%d", opts.fscx) or ""
+    local sh_d  = opts.shad   or 0
+    local blur  = opts.blur   and string.format("\\blur%g", opts.blur) or ""
+    local sh_c  = opts.shad_c or C_IG_SHADOW
+    local sh_a  = opts.shad_a or "&H28&"
+    local sh    = (sh_d > 0) and string.format("\\shad%g\\4c%s\\4a%s%s", sh_d, sh_c, sh_a, blur) or "\\shad0"
+    ass:new_event()
+    ass:append(string.format(
+        "{\\an%d\\pos(%d,%d)\\fn%s%s%s\\fs%d\\1c%s\\1a%s%s\\bord0}%s",
+        anchor, x, y, font, bold, fscx, fs, fc, fa, sh, ass_escape(text)))
+end
+
 local function draw_circle(ass, cx, cy, r, fc, fa)
     local k = r * 0.5523
     ass:new_event()
@@ -610,7 +719,6 @@ local function draw_circle(ass, cx, cy, r, fc, fa)
     ass:draw_stop()
 end
 
--- Vector triangle for crisp Play / FF / REW / ON-badge icons (font-independent)
 local function draw_triangle(ass, x1, y1, x2, y2, x3, y3, fc, fa)
     ass:new_event()
     ass:pos(0, 0)
@@ -622,191 +730,196 @@ local function draw_triangle(ass, x1, y1, x2, y2, x3, y3, fc, fa)
     ass:draw_stop()
 end
 
--- Classic Comcast white-bordered TV / Content Rating Box (e.g. TV / G, TV / 14, PG-13, R)
-local function draw_rating_box(ass, right_x, top_y, box_h, rating_raw)
+-- Exact Comcast solid white rounded-square TV / Content Rating Badge with bold royal-blue text
+local function draw_iguide_rating_badge(ass, right_x, top_y, box_h, rating_raw)
     local r = trim(rating_raw):upper()
     if r == "" then return 0 end
 
     local tv_sub = r:match("^TV[%-%s]*(.+)$")
     local is_tv  = (tv_sub ~= nil and tv_sub ~= "")
-    local box_w  = box_h
+    local box_w  = math.floor(box_h * 1.06)
     if not is_tv and #r >= 4 then
-        box_w = math.floor(box_h * 1.55)
+        box_w = math.floor(box_h * 1.60)
     elseif not is_tv and #r >= 2 then
-        box_w = math.floor(box_h * 1.25)
+        box_w = math.floor(box_h * 1.28)
     elseif is_tv and #tv_sub >= 3 then
-        box_w = math.floor(box_h * 1.18)
+        box_w = math.floor(box_h * 1.20)
     end
 
     local bx = right_x - box_w
-    local bw = math.max(1.5, math.floor(box_h * 0.065))
+    local rad = math.max(3, math.floor(box_h * 0.18))
 
-    -- Subtle drop shadow behind rating box
-    draw_round_rect(ass, bx + 2, top_y + 2, box_w, box_h, 3, IG_OUTER_DARK, "&H50&", 0, IG_OUTER_DARK)
-    -- Crisp white-bordered classic cable rating box
-    draw_round_rect(ass, bx, top_y, box_w, box_h, 3, IG_RATING_BG, A_OPAQUE, bw, C_WHITE)
+    -- Soft dark-blue shadow behind the solid white badge (matches ref1_tvg_crop.png)
+    draw_round_rect(ass, bx + 2, top_y + 2, box_w, box_h, rad, IG_BADGE_SHADOW, "&H45&", 0)
+    -- Solid crisp white/pale-ice rounded square
+    draw_round_rect(ass, bx, top_y, box_w, box_h, rad, IG_BADGE_FILL, A_OPAQUE, 0)
 
     local cx = bx + math.floor(box_w / 2)
     if is_tv then
-        local fs_tv  = math.max(8, math.floor(box_h * 0.38))
-        local fs_val = math.max(9, math.floor(box_h * 0.52))
-        draw_text(ass, cx, top_y + math.floor(box_h * 0.27), 5, "TV", fs_tv, C_WHITE, A_OPAQUE, true, false)
-        draw_text(ass, cx, top_y + math.floor(box_h * 0.72), 5, tv_sub, fs_val, C_WHITE, A_OPAQUE, true, false)
+        local fs_tv  = math.max(10, math.floor(box_h * 0.56))
+        local fs_val = math.max(12, math.floor(box_h * 0.72))
+        draw_text(ass, cx, top_y + math.floor(box_h * 0.27), 5, "TV", fs_tv, IG_BADGE_TEXT, A_OPAQUE,
+                  {font = "Liberation Sans", bold = true, fscx = 94, shad = 0})
+        draw_text(ass, cx, top_y + math.floor(box_h * 0.72), 5, tv_sub, fs_val, IG_BADGE_TEXT, A_OPAQUE,
+                  {font = "Liberation Sans", bold = true, fscx = 98, shad = 0})
     else
-        local fs_mpaa = math.max(9, math.floor(box_h * (#r >= 4 and 0.40 or 0.48)))
-        draw_text(ass, cx, top_y + math.floor(box_h * 0.52), 5, r, fs_mpaa, C_WHITE, A_OPAQUE, true, false)
+        local fs_mpaa = math.max(12, math.floor(box_h * (#r >= 4 and 0.50 or 0.68)))
+        draw_text(ass, cx, top_y + math.floor(box_h * 0.52), 5, r, fs_mpaa, IG_BADGE_TEXT, A_OPAQUE,
+                  {font = "Liberation Sans", bold = true, fscx = 92, shad = 0})
     end
 
     return box_w
 end
 
--- Classic Comcast "ON" logo badge (bold white O with tiny play triangle inside + bold N)
-local function draw_on_badge(ass, right_x, cy, badge_h)
-    local fs_n = math.max(13, math.floor(badge_h * 0.78))
-    -- Liberation Sans cap height is ~0.72 * fs; match the O disc diameter to N's cap height
-    local r    = math.max(5, math.floor(fs_n * 0.36))
+-- Exact Comcast "ON" logo badge (compact thick white O with cutout play triangle + bold white N)
+local function draw_on_badge(ass, right_x, cy, strip_h)
+    local fs_n = math.max(14, math.floor(strip_h * 0.76))
+    local r    = math.max(5, math.floor(fs_n * 0.365))
     local n_w  = math.floor(fs_n * 0.62)
-    local o_cx = right_x - n_w - r - 1
+    local o_cx = right_x - n_w - r
 
-    -- Shadow + white O disc
-    draw_circle(ass, o_cx + 1, cy + 1, r, TR_OUTER_DARK, "&H40&")
+    -- Soft dark-teal shadow behind white O
+    draw_circle(ass, o_cx + 1, cy + 1, r, C_TR_SHADOW, "&H45&")
     draw_circle(ass, o_cx, cy, r, C_WHITE, A_OPAQUE)
 
-    -- Cutout play triangle centered inside the O
-    local tw = math.max(4, math.floor(r * 0.88))
-    local th = math.max(4, math.floor(r * 1.00))
-    local tx = o_cx - math.floor(tw * 0.35)
+    -- Cutout play triangle centered inside O
+    local tw = math.max(4, math.floor(r * 0.85))
+    local th = math.max(4, math.floor(r * 0.96))
+    local tx = o_cx - math.floor(tw * 0.34)
     draw_triangle(ass,
                   tx, cy - math.floor(th / 2),
                   tx + tw, cy,
                   tx, cy + math.floor(th / 2),
-                  TR_TEAL_BAND1, A_OPAQUE)
+                  TR_TEAL_BANDS[3], A_OPAQUE)
 
-    -- Crisp bold white N right next to the O
-    draw_text(ass, o_cx + r + 1, cy + 1, 4, "N", fs_n, C_WHITE, A_OPAQUE, true, true)
+    -- Bold white N tightly kerned against the O
+    draw_text(ass, o_cx + r, cy + 1, 4, "N", fs_n, C_WHITE, A_OPAQUE,
+              {font = "Liberation Sans", bold = true, fscx = 96, shad = 1.2, blur = 0.8, shad_c = C_TR_SHADOW})
     return (r * 2) + n_w + 4
 end
 
--- Transport icon (Play / Pause / FF / REW) inside recessed dark box
+-- Transport icon (Play / Pause / FF / REW) inside recessed teal box
 local function draw_transport_icon(ass, cx, cy, ih, state)
-    local half_h = math.max(4, math.floor(ih * 0.44))
+    local half_h = math.max(5, math.floor(ih * 0.34))
     if state == "PAUSE" then
-        local bar_w = math.max(3, math.floor(ih * 0.22))
-        local gap   = math.max(3, math.floor(ih * 0.22))
-        local x1 = cx - gap / 2 - bar_w
-        local x2 = cx + gap / 2
-        draw_rect(ass, math.floor(x1) + 1, cy - half_h + 1, bar_w, half_h * 2, TR_OUTER_DARK, "&H50&", 0)
-        draw_rect(ass, math.floor(x2) + 1, cy - half_h + 1, bar_w, half_h * 2, TR_OUTER_DARK, "&H50&", 0)
-        draw_rect(ass, math.floor(x1), cy - half_h, bar_w, half_h * 2, C_WHITE, A_OPAQUE, 0)
-        draw_rect(ass, math.floor(x2), cy - half_h, bar_w, half_h * 2, C_WHITE, A_OPAQUE, 0)
+        local bar_w = math.max(3, math.floor(ih * 0.16))
+        local gap   = math.max(3, math.floor(ih * 0.18))
+        local x1 = math.floor(cx - gap / 2 - bar_w)
+        local x2 = math.floor(cx + gap / 2)
+        draw_rect(ass, x1 + 2, cy - half_h + 2, bar_w, half_h * 2, C_TR_SHADOW, "&H40&", 0)
+        draw_rect(ass, x2 + 2, cy - half_h + 2, bar_w, half_h * 2, C_TR_SHADOW, "&H40&", 0)
+        draw_rect(ass, x1, cy - half_h, bar_w, half_h * 2, C_WHITE, A_OPAQUE, 0)
+        draw_rect(ass, x2, cy - half_h, bar_w, half_h * 2, C_WHITE, A_OPAQUE, 0)
     elseif state == "FF" then
-        local tw = math.max(6, math.floor(ih * 0.44))
+        local tw = math.max(6, math.floor(ih * 0.34))
         local t1x = cx - tw
         local t2x = cx
-        draw_triangle(ass, t1x + 1, cy - half_h + 1, t1x + tw + 1, cy + 1, t1x + 1, cy + half_h + 1, TR_OUTER_DARK, "&H50&")
-        draw_triangle(ass, t2x + 1, cy - half_h + 1, t2x + tw + 1, cy + 1, t2x + 1, cy + half_h + 1, TR_OUTER_DARK, "&H50&")
+        draw_triangle(ass, t1x + 2, cy - half_h + 2, t1x + tw + 2, cy + 2, t1x + 2, cy + half_h + 2, C_TR_SHADOW, "&H40&")
+        draw_triangle(ass, t2x + 2, cy - half_h + 2, t2x + tw + 2, cy + 2, t2x + 2, cy + half_h + 2, C_TR_SHADOW, "&H40&")
         draw_triangle(ass, t1x, cy - half_h, t1x + tw, cy, t1x, cy + half_h, C_WHITE, A_OPAQUE)
         draw_triangle(ass, t2x, cy - half_h, t2x + tw, cy, t2x, cy + half_h, C_WHITE, A_OPAQUE)
     elseif state == "REW" then
-        local tw = math.max(6, math.floor(ih * 0.44))
+        local tw = math.max(6, math.floor(ih * 0.34))
         local t1x = cx
         local t2x = cx + tw
-        draw_triangle(ass, t1x + 1, cy - half_h + 1, t1x - tw + 1, cy + 1, t1x + 1, cy + half_h + 1, TR_OUTER_DARK, "&H50&")
-        draw_triangle(ass, t2x + 1, cy - half_h + 1, t2x - tw + 1, cy + 1, t2x + 1, cy + half_h + 1, TR_OUTER_DARK, "&H50&")
+        draw_triangle(ass, t1x + 2, cy - half_h + 2, t1x - tw + 2, cy + 2, t1x + 2, cy + half_h + 2, C_TR_SHADOW, "&H40&")
+        draw_triangle(ass, t2x + 2, cy - half_h + 2, t2x - tw + 2, cy + 2, t2x + 2, cy + half_h + 2, C_TR_SHADOW, "&H40&")
         draw_triangle(ass, t1x, cy - half_h, t1x - tw, cy, t1x, cy + half_h, C_WHITE, A_OPAQUE)
         draw_triangle(ass, t2x, cy - half_h, t2x - tw, cy, t2x, cy + half_h, C_WHITE, A_OPAQUE)
     else
-        -- Default: crisp white Play triangle ▶
-        local tw = math.max(7, math.floor(ih * 0.62))
+        -- Crisp white Play triangle matching ref2_left_crop.png
+        local tw = math.max(7, math.floor(ih * 0.44))
         local lx = cx - math.floor(tw * 0.42)
-        draw_triangle(ass, lx + 1, cy - half_h + 1, lx + tw + 1, cy + 1, lx + 1, cy + half_h + 1, TR_OUTER_DARK, "&H50&")
+        draw_triangle(ass, lx + 2, cy - half_h + 2, lx + tw + 2, cy + 2, lx + 2, cy + half_h + 2, C_TR_SHADOW, "&H40&")
         draw_triangle(ass, lx, cy - half_h, lx + tw, cy, lx, cy + half_h, C_WHITE, A_OPAQUE)
     end
 end
 
--- ── OVERLAY 1: Classic Comcast i-Guide Royal-Blue Lower-Third Info Banner ────
+-- ── OVERLAY 1: Pure 1:1 Classic Comcast i-Guide Royal-Blue Info Banner ───────
+-- Flush edge-to-edge full width, anchored flush at bottom, ZERO extra buttons or
+-- track footers — identical to Motorola DCT / Comcast i-Guide lower-third.
 local function draw_info_banner(ass, ww, wh)
-    -- Full-width crisp rectangular classic i-Guide banner anchored near bottom
-    local banner_w = math.floor(ww * 0.935)
-    local banner_x = math.floor((ww - banner_w) / 2)
-    local banner_h = math.floor(wh * 0.325)
-    local banner_y = math.floor(wh * 0.962) - banner_h
+    -- Full-width edge-to-edge, ~26% of frame height anchored flush to bottom
+    local banner_h = math.floor(wh * 0.262)
+    local banner_y = wh - banner_h
+    local hdr_h    = math.floor(banner_h * 0.285)
+    local seam_h   = math.max(3, math.floor(banner_h * 0.024))
+    local body_y   = banner_y + hdr_h + seam_h
+    local body_h   = banner_h - hdr_h - seam_h
 
-    local pad_x    = math.max(14, math.floor(banner_w * 0.028))
-    local lm       = banner_x + pad_x
-    local rm       = banner_x + banner_w - pad_x
+    -- Text safe horizontal margins (~5.8% of width, matching reference overscan padding)
+    local pad_x    = math.floor(ww * 0.058)
+    local lm       = pad_x
+    local rm       = ww - pad_x
     local inner_w  = rm - lm
 
-    local hdr_h    = math.max(26, math.floor(banner_h * 0.235))
-    local div_h    = 2
-    local body_y   = banner_y + hdr_h + div_h
-    local body_h   = banner_h - hdr_h - div_h
+    -- ── Top Electric Royal-Blue Header Bar ───────────────────────────
+    draw_vgradient_rect(ass, 0, banner_y, ww, hdr_h, IG_HDR_BANDS, A_IG_HDR)
+    -- Crisp bright top sheen highlight line (no black box outline!)
+    draw_rect(ass, 0, banner_y, ww, math.max(2, math.floor(wh * 0.004)), IG_TOP_EDGE, "&H22&", 0)
 
-    -- Outer dark frame shadow + crisp rectangular border
-    draw_rect(ass, banner_x - 2, banner_y - 2, banner_w + 4, banner_h + 4, IG_OUTER_DARK, "&H30&", 0)
-    draw_rect(ass, banner_x - 1, banner_y - 1, banner_w + 2, banner_h + 2, IG_OUTER_DARK, A_OPAQUE, 0)
+    -- ── Recessed Dark-Cobalt Horizontal Seam ─────────────────────────
+    local s1 = math.max(1, math.floor(seam_h / 3))
+    draw_rect(ass, 0, banner_y + hdr_h, ww, s1, IG_SEAM_TOP, A_IG_HDR, 0)
+    draw_rect(ass, 0, banner_y + hdr_h + s1, ww, seam_h - s1 * 2 + 1, IG_SEAM_MID, A_OPAQUE, 0)
+    draw_rect(ass, 0, body_y - 1, ww, 1, IG_SEAM_BOT, A_IG_BODY, 0)
 
-    -- ── Top Glossy Royal-Blue Header Bar ─────────────────────────────
-    draw_vgradient_rect(ass, banner_x, banner_y, banner_w, hdr_h,
-                        {IG_HDR_BAND0, "&HD86224&", IG_HDR_BAND1, "&HC54F18&", IG_HDR_BAND2, "&HAD4011&", IG_HDR_BAND3}, A_SLIGHT)
-    -- Bright top glossy bevel line + subtle vertical side rims
-    draw_rect(ass, banner_x, banner_y, banner_w, 2, IG_HDR_HILITE, A_OPAQUE, 0)
-    draw_rect(ass, banner_x, banner_y, 2, hdr_h, IG_SIDE_RIM, "&H40&", 0)
-    draw_rect(ass, banner_x + banner_w - 2, banner_y, 2, hdr_h, IG_SIDE_RIM, "&H40&", 0)
+    -- ── Lower Electric Royal-Blue Body Panel ─────────────────────────
+    draw_vgradient_rect(ass, 0, body_y, ww, body_h, IG_BODY_BANDS, A_IG_BODY)
+    -- Thin soft dark-blue bottom edge flush to bottom of frame
+    local bot_e = math.max(3, math.floor(wh * 0.008))
+    draw_rect(ass, 0, wh - bot_e, ww, math.ceil(bot_e * 0.55), IG_BOT_EDGE0, A_OPAQUE, 0)
+    draw_rect(ass, 0, wh - math.floor(bot_e * 0.45), ww, math.floor(bot_e * 0.45), IG_BOT_EDGE1, A_OPAQUE, 0)
 
-    -- Dark horizontal separator rule + subtle blue highlight under it
-    draw_rect(ass, banner_x, banner_y + hdr_h, banner_w, div_h, IG_DIV_DARK, A_OPAQUE, 0)
-
-    -- ── Lower Rich Royal-Blue Body Panel ─────────────────────────────
-    draw_vgradient_rect(ass, banner_x, body_y, banner_w, body_h,
-                        {IG_BODY_BAND0, "&HAC3A0F&", IG_BODY_BAND1, "&H97300C&", IG_BODY_BAND2, "&H802609&", IG_BODY_BAND3}, A_BODY)
-    draw_rect(ass, banner_x, body_y, banner_w, 1, IG_DIV_HILITE, "&H38&", 0)
-    draw_rect(ass, banner_x, body_y, 2, body_h, IG_SIDE_RIM, "&H55&", 0)
-    draw_rect(ass, banner_x + banner_w - 2, body_y, 2, body_h, IG_SIDE_RIM, "&H55&", 0)
-    draw_rect(ass, banner_x, body_y + body_h - 2, banner_w, 2, IG_OUTER_DARK, A_OPAQUE, 0)
-
-    -- ── Header Text: Left Program Title | Right "Channel | Clock" ────
+    -- ── Header Text: Bold Condensed Title | "Channel | Clock" ────────
     local hdr_cy   = banner_y + math.floor(hdr_h * 0.52)
-    local fs_title = math.max(15, math.floor(hdr_h * 0.62))
-    local fs_right = math.max(13, math.floor(hdr_h * 0.55))
+    local fs_title = math.max(21, math.floor(banner_h * 0.250))
+    local fs_right = math.max(19, math.floor(banner_h * 0.228))
+    local txt_opts = {
+        font   = "Liberation Sans Narrow",
+        bold   = true,
+        fscx   = 96,
+        shad   = math.max(1.5, math.floor(wh * 0.0032)),
+        blur   = 1.1,
+        shad_c = C_IG_SHADOW,
+        shad_a = "&H24&",
+    }
 
     local clock_str  = get_local_clock()
     local ch_label   = get_channel_label()
     local right_text = (clock_str ~= "") and (ch_label .. " | " .. clock_str) or ch_label
-    local right_est  = math.floor(#right_text * fs_right * 0.54) + math.max(16, math.floor(inner_w * 0.03))
-    local title_max  = math.max(120, inner_w - right_est)
-    local title_text = truncate_px(get_clean_title(), title_max, fs_title, true)
+    local right_est  = math.floor(#right_text * fs_right * 0.43) + math.floor(ww * 0.03)
+    local title_max  = math.max(140, inner_w - right_est)
+    local title_text = truncate_px(get_clean_title(), title_max, fs_title, 0.43)
 
-    draw_text(ass, lm, hdr_cy, 4, title_text, fs_title, C_WHITE, A_OPAQUE, true, true)
-    draw_text(ass, rm, hdr_cy, 6, right_text, fs_right, C_SOFT_WHITE, A_OPAQUE, true, true)
+    draw_text(ass, lm, hdr_cy, 4, title_text, fs_title, C_IG_TEXT, A_OPAQUE, txt_opts)
+    draw_text(ass, rm, hdr_cy, 6, right_text, fs_right, C_IG_TEXT, A_OPAQUE, txt_opts)
 
-    -- ── Body Row 1: Time Slot / Episode / Progress & Rating Box ──────
-    local pos, total, remain, progress = get_playback_times()
-    local fs_meta  = math.max(12, math.floor(body_h * 0.165))
-    local fs_syn   = math.max(12, math.floor(body_h * 0.162))
-    local row1_cy  = body_y + math.floor(body_h * 0.145)
+    -- ── Body Row 1: Time Slot / Subtitle (left) & Solid White Rating Badge (right) ─
+    local pos, total, _, _ = get_playback_times()
+    local fs_slot  = math.max(18, math.floor(banner_h * 0.205))
+    local fs_syn   = math.max(19, math.floor(banner_h * 0.215))
+    local row1_cy  = body_y + math.floor(body_h * 0.160)
 
-    -- Classic white-bordered TV / Content Rating box on the right
     local rating_str = trim(meta.rating)
-    local rbox_h     = math.max(22, math.floor(body_h * 0.255))
-    local rbox_y     = body_y + math.max(4, math.floor(body_h * 0.055))
-    local rbox_w     = 0
+    local badge_h    = math.max(22, math.floor(body_h * 0.275))
+    local badge_y    = body_y + math.floor(body_h * 0.085)
+    local badge_w    = 0
     if rating_str ~= "" then
-        rbox_w = draw_rating_box(ass, rm, rbox_y, rbox_h, rating_str)
+        badge_w = draw_iguide_rating_badge(ass, rm, badge_y, badge_h, rating_str)
     end
-    local rbox_pad = (rbox_w > 0) and (rbox_w + math.max(10, math.floor(pad_x * 0.55))) or 0
+    local badge_pad = (badge_w > 0) and (badge_w + math.max(12, math.floor(ww * 0.015))) or 0
 
-    -- Left metadata text (classic "5-6p" for Live TV, or episode/year/runtime for VOD)
     local left_meta = ""
     local sub_str   = trim(meta.subtitle)
     local slot_str  = trim(meta.time_slot)
     if meta.is_live then
         if slot_str ~= "" and sub_str ~= "" then
-            left_meta = slot_str .. "   \194\183   " .. sub_str
+            left_meta = slot_str .. "   " .. sub_str
         elseif slot_str ~= "" then
             left_meta = slot_str
         elseif sub_str ~= "" then
-            left_meta = "LIVE   \194\183   " .. sub_str
+            left_meta = "LIVE  " .. sub_str
         else
             left_meta = "LIVE"
         end
@@ -816,286 +929,310 @@ local function draw_info_banner(ass, ww, wh)
         elseif slot_str ~= "" then
             left_meta = slot_str
         else
-            local st = get_transport_state()
-            local icon_txt = (st == "PAUSE") and "|| PAUSE"
-                          or (st == "FF")    and "FF >>"
-                          or (st == "REW")   and "<< REW"
-                          or "> PLAY"
-            left_meta = icon_txt
+            left_meta = (mp.get_property_bool("pause", false)) and "PAUSED" or "ON DEMAND"
+        end
+        if total > 0 then
+            left_meta = left_meta .. "   (" .. format_time(pos) .. " / " .. format_time(total) .. ")"
         end
     end
 
-    -- Right-side elapsed / total readout for non-live On Demand (sits cleanly left of rating box)
-    local time_right_str = ""
-    if not meta.is_live and total > 0 then
-        local st = get_transport_state()
-        local prefix = (st == "PAUSE") and "PAUSED  "
-                    or (st == "FF")    and "FF >>  "
-                    or (st == "REW")   and "<< REW  "
-                    or ""
-        time_right_str = prefix .. format_time(pos) .. " / " .. format_time(total) .. " (-" .. format_time(remain) .. ")"
-    end
+    local left_meta_max = math.max(100, inner_w - badge_pad)
+    draw_text(ass, lm, row1_cy, 4, truncate_px(left_meta, left_meta_max, fs_slot, 0.42),
+              fs_slot, C_IG_TEXT, A_OPAQUE, txt_opts)
 
-    local time_right_w = 0
-    if time_right_str ~= "" then
-        local tr_x = rm - rbox_pad
-        draw_text(ass, tr_x, row1_cy, 6, time_right_str, math.max(11, math.floor(fs_meta * 0.90)),
-                  C_SOFT_WHITE, A_OPAQUE, true, true)
-        time_right_w = math.floor(#time_right_str * fs_meta * 0.48) + 14
-    end
-
-    local left_meta_max = math.max(80, inner_w - rbox_pad - time_right_w)
-    draw_text(ass, lm, row1_cy, 4, truncate_px(left_meta, left_meta_max, fs_meta, true),
-              fs_meta, C_WHITE, A_OPAQUE, true, true)
-
-    -- ── Body Row 2: 2-Line Wrapped Program Synopsis ──────────────────
-    local syn_y1 = body_y + math.floor(body_h * 0.285)
-    local syn_y2 = body_y + math.floor(body_h * 0.460)
-    local has_sub = has_subtitle_tracks()
-    local track_summary = "Audio: " .. get_audio_str() .. (has_sub and ("   |   Subtitles: " .. get_sub_str()) or "")
+    -- ── Body Row 2: 2 Large Full-Width Condensed Synopsis Lines ──────
+    local syn_y1 = body_y + math.floor(body_h * 0.315)
+    local syn_y2 = body_y + math.floor(body_h * 0.585)
 
     local summary_text = trim(meta.summary)
     if summary_text == "" then
-        -- Graceful fallback when no synopsis exists: show track details
-        summary_text = track_summary
+        local has_sub = has_subtitle_tracks()
+        summary_text = "Audio: " .. get_audio_str() .. (has_sub and ("  |  Subtitles: " .. get_sub_str()) or "")
     end
 
-    -- Reserve rating box width on line 1 if rating box reaches line 1 vertically
-    local syn_w1 = inner_w - ((rbox_w > 0 and (rbox_y + rbox_h + 2) >= syn_y1) and rbox_pad or 0)
+    -- Keep line 1 clear of the TV rating badge if badge extends down near line 1
+    local syn_w1 = inner_w - ((badge_w > 0 and (badge_y + badge_h + 2) >= syn_y1) and badge_pad or 0)
     local syn_w2 = inner_w
-    local syn_lines = wrap_lines(summary_text, {syn_w1, syn_w2}, fs_syn, false)
+    local syn_lines = wrap_lines(summary_text, {syn_w1, syn_w2}, fs_syn, 0.39)
+
+    local syn_opts = {
+        font   = "Liberation Sans Narrow",
+        bold   = true,
+        fscx   = 96,
+        shad   = math.max(1.5, math.floor(wh * 0.0032)),
+        blur   = 1.1,
+        shad_c = C_IG_SHADOW,
+        shad_a = "&H24&",
+    }
 
     if syn_lines[1] then
-        draw_text(ass, lm, syn_y1, 7, syn_lines[1], fs_syn, C_SOFT_WHITE, A_OPAQUE, false, true)
+        draw_text(ass, lm, syn_y1, 7, syn_lines[1], fs_syn, C_IG_TEXT, A_OPAQUE, syn_opts)
     end
     if syn_lines[2] then
-        draw_text(ass, lm, syn_y2, 7, syn_lines[2], fs_syn, C_SOFT_WHITE, A_OPAQUE, false, true)
+        draw_text(ass, lm, syn_y2, 7, syn_lines[2], fs_syn, C_IG_TEXT, A_OPAQUE, syn_opts)
     end
-
-    -- ── Body Row 3: Slim Progress Bar + Compact Interactive Controls ─
-    local ctrl_div_y = body_y + math.floor(body_h * 0.655)
-    draw_rect(ass, lm, ctrl_div_y, inner_w, 1, IG_DIV_DARK, "&H40&", 0)
-    draw_rect(ass, lm, ctrl_div_y + 1, inner_w, 1, IG_DIV_HILITE, "&H55&", 0)
-
-    -- Slim seek progress bar for non-live VOD (focus_row == 0 highlights it in butter-yellow)
-    if not meta.is_live then
-        local sbar_y = ctrl_div_y + math.max(3, math.floor(body_h * 0.032))
-        local sbar_h = math.max(5, math.floor(body_h * 0.052))
-        local sbar_r = math.floor(sbar_h / 2)
-        local focused_bar = (focus_row == 0)
-        local sbar_bc = focused_bar and IG_YELLOW_FILL or IG_SIDE_RIM
-        local sbar_bw = focused_bar and 1.5 or 1
-
-        draw_round_rect(ass, lm, sbar_y, inner_w, sbar_h, sbar_r, IG_BAR_BG, A_OPAQUE, sbar_bw, sbar_bc)
-        local inset = 1
-        local fill_w = math.floor((inner_w - inset * 2) * progress)
-        if fill_w > 0 then
-            draw_round_rect(ass, lm + inset, sbar_y + inset, fill_w, math.max(2, sbar_h - inset * 2),
-                            math.max(1, math.floor((sbar_h - inset * 2) / 2)),
-                            focused_bar and IG_YELLOW_FILL or IG_BAR_GREEN, A_OPAQUE, 0)
-        end
-        -- Crisp white playhead pip on slim bar
-        local ph_x = lm + inset + fill_w
-        draw_rect(ass, math.min(rm - 2, math.max(lm + 1, ph_x - 1)), sbar_y - 1, 2, sbar_h + 2, C_WHITE, A_OPAQUE, 0)
-    end
-
-    -- Compact Comcast i-Guide Pill Controls Row
-    local btn_h    = math.max(18, math.floor(body_h * 0.205))
-    local btn_y    = body_y + body_h - btn_h - math.max(4, math.floor(body_h * 0.042))
-    local btn_r    = math.floor(btn_h / 2)
-    local btn_gap  = math.max(6, math.floor(inner_w * 0.014))
-    local fs_btn   = math.max(10, math.floor(btn_h * 0.56))
-    local stop_w   = math.max(52, math.floor(inner_w * 0.10))
-    local left_btns = build_left_btns(has_sub, has_playlist(), inner_w)
-    local stop_idx  = #left_btns + 1
-
-    local bx = lm
-    for i, btn in ipairs(left_btns) do
-        local sel    = (focus_row == 1 and focus_btn == i)
-        local fill_c = sel and IG_YELLOW_FILL or IG_PILL_BLUE
-        local bord_c = sel and C_WHITE        or IG_PILL_RIM
-        local text_c = sel and C_DARK_TEXT    or C_WHITE
-
-        draw_round_rect(ass, bx, btn_y, btn.width, btn_h, btn_r, fill_c, A_OPAQUE, 1.5, bord_c)
-        draw_text(ass, bx + math.floor(btn.width / 2), btn_y + math.floor(btn_h / 2) + 1, 5,
-                  btn.label, fs_btn, text_c, A_OPAQUE, true, not sel)
-        bx = bx + btn.width + btn_gap
-    end
-
-    local stop_x = rm - stop_w
-    -- Compact current track readout between left buttons and Stop (when room allows and summary was shown)
-    local mid_space = stop_x - bx - btn_gap
-    if trim(meta.summary) ~= "" and mid_space > 120 then
-        local fs_trk = math.max(10, math.floor(btn_h * 0.48))
-        local trk_str = truncate_px(track_summary, mid_space, fs_trk, false)
-        draw_text(ass, bx + math.floor(mid_space / 2), btn_y + math.floor(btn_h / 2) + 1, 5,
-                  trk_str, fs_trk, IG_MUTED, A_OPAQUE, false, true)
-    end
-
-    local stop_sel = (focus_row == 1 and focus_btn == stop_idx)
-    draw_round_rect(ass, stop_x, btn_y, stop_w, btn_h, btn_r,
-                    stop_sel and IG_YELLOW_FILL or IG_PILL_BLUE, A_OPAQUE, 1.5,
-                    stop_sel and C_WHITE or IG_PILL_RIM)
-    draw_text(ass, stop_x + math.floor(stop_w / 2), btn_y + math.floor(btn_h / 2) + 1, 5,
-              "Stop", fs_btn, stop_sel and C_DARK_TEXT or C_WHITE, A_OPAQUE, true, not stop_sel)
 end
 
--- ── OVERLAY 2: Classic Comcast DVR / On Demand Green-Bar Transport Overlay ───
+-- ── OVERLAY 2: 1:1 Classic Comcast DVR / On Demand Green-Bar Scrubber ────────
+-- Exact sampled ocean-teal header, steel-cerulean transport bar, chunky emerald
+-- green progress bar with tall white playhead needle, and inverted-gradient
+-- hanging blue tab with recessed teal play-icon box — ZERO harsh black borders.
 local function draw_transport_bar(ass, ww, wh)
     local pos, total, _, progress = get_playback_times()
     local state = get_transport_state()
 
-    local bar_w  = math.floor(ww * 0.88)
-    local bar_x  = math.floor((ww - bar_w) / 2)
-    local pad_x  = math.max(12, math.floor(bar_w * 0.022))
+    -- Proportions measured directly from uploaded_media_1797292041443.png:
+    --   bar width ~94% of screen; top_h : mid_h : tab_h ≈ 1 : 1.02 : 1.02
+    local bar_w   = math.floor(ww * 0.935)
+    local bar_x   = math.floor((ww - bar_w) / 2)
+    local pad_l   = math.max(10, math.floor(bar_w * 0.013))
+    local pad_r   = math.max(12, math.floor(bar_w * 0.018))
 
-    local top_h  = math.max(24, math.floor(wh * 0.056))
-    local mid_h  = math.max(26, math.floor(wh * 0.062))
-    local tab_h  = math.max(24, math.floor(wh * 0.058))
+    local top_h   = math.max(28, math.floor(wh * 0.068))
+    local mid_h   = math.max(30, math.floor(wh * 0.072))
+    local tab_h   = math.max(28, math.floor(wh * 0.068))
     local total_h = top_h + mid_h + tab_h
 
-    local top_y  = math.floor(wh * 0.945) - total_h
-    local mid_y  = top_y + top_h
-    local tab_y  = mid_y + mid_h
+    local top_y   = math.floor(wh * 0.954) - total_h
+    local mid_y   = top_y + top_h
+    local tab_y   = mid_y + mid_h
 
-    local r_top  = math.max(4, math.floor(top_h * 0.18))
-    local r_tab  = math.max(5, math.floor(tab_h * 0.24))
+    local r_top   = math.max(6, math.floor(top_h * 0.22))
+    local r_tab   = math.max(7, math.floor(tab_h * 0.24))
 
-    -- ── Part A: Slim Dark-Teal/Navy Title Header Strip ───────────────
-    draw_half_round_rect(ass, bar_x - 2, top_y - 2, bar_w + 4, top_h + mid_h + 4, r_top + 1, true,
-                         TR_OUTER_DARK, "&H28&", 0)
-    draw_half_round_rect(ass, bar_x, top_y, bar_w, top_h, r_top, true, TR_TEAL_BAND1, A_SLIGHT, 1, TR_OUTER_DARK)
-    -- Subtle 3-band dark-teal shading inside top strip
-    draw_rect(ass, bar_x + 2, top_y + 1, bar_w - 4, math.max(2, math.floor(top_h * 0.12)), TR_TEAL_RIM, "&H45&", 0)
-    draw_rect(ass, bar_x + 1, top_y + math.floor(top_h * 0.14), bar_w - 2, math.floor(top_h * 0.36), TR_TEAL_BAND0, A_SLIGHT, 0)
-    draw_rect(ass, bar_x + 1, top_y + math.floor(top_h * 0.50), bar_w - 2, math.ceil(top_h * 0.48), TR_TEAL_BAND2, A_SLIGHT, 0)
+    -- ── Part A: Translucent Ocean-Teal Title Header Strip ────────────
+    draw_vgradient_half_round(ass, bar_x, top_y, bar_w, top_h, r_top, true, TR_TEAL_BANDS, A_TR_TEAL)
+    -- Soft glowing light-teal top highlight rim (no harsh black border!)
+    draw_rect(ass, bar_x + r_top, top_y, bar_w - r_top * 2, math.max(1, math.floor(wh * 0.0025)),
+              TR_TEAL_RIM, "&H2A&", 0)
+    draw_rect(ass, bar_x, mid_y - 1, bar_w, 1, TR_TEAL_SEAM, "&H30&", 0)
 
     local top_cy   = top_y + math.floor(top_h * 0.52)
-    local fs_title = math.max(13, math.floor(top_h * 0.62))
+    local fs_title = math.max(16, math.floor(top_h * 0.72))
     local badge_kind = get_source_badge()
     local badge_w = 0
 
     if badge_kind == "LIVE" then
         local ch_label = get_channel_label()
         local live_txt = "LIVE"
-        local fs_live  = math.max(12, math.floor(top_h * 0.54))
+        local fs_live  = math.max(13, math.floor(top_h * 0.58))
         local dot_r    = math.max(3, math.floor(top_h * 0.16))
-        local right_x  = bar_x + bar_w - pad_x
-        draw_text(ass, right_x, top_cy, 6, live_txt, fs_live, C_WHITE, A_OPAQUE, true, true)
-        local live_w = math.floor(#live_txt * fs_live * 0.58)
+        local right_x  = bar_x + bar_w - pad_r
+        draw_text(ass, right_x, top_cy, 6, live_txt, fs_live, C_WHITE, A_OPAQUE,
+                  {font = "Liberation Sans", bold = true, fscx = 94, shad = 1.2, blur = 0.8, shad_c = C_TR_SHADOW})
+        local live_w = math.floor(#live_txt * fs_live * 0.56)
         draw_circle(ass, right_x - live_w - dot_r - 4, top_cy, dot_r, TR_LIVE_RED, A_OPAQUE)
         badge_w = live_w + dot_r * 2 + 12
         if ch_label ~= "" and ch_label:upper() ~= "LIVE TV" then
             local ch_str = ch_label .. "  "
-            draw_text(ass, right_x - badge_w, top_cy, 6, ch_str, fs_live, IG_MUTED, A_OPAQUE, true, true)
-            badge_w = badge_w + math.floor(#ch_str * fs_live * 0.54)
+            draw_text(ass, right_x - badge_w, top_cy, 6, ch_str, fs_live, C_TR_TEXT, A_OPAQUE,
+                      {font = "Liberation Sans", bold = true, fscx = 94, shad = 1.2, blur = 0.8, shad_c = C_TR_SHADOW})
+            badge_w = badge_w + math.floor(#ch_str * fs_live * 0.50)
         end
     elseif badge_kind == "YT" then
-        local right_x = bar_x + bar_w - pad_x
-        local fs_yt   = math.max(12, math.floor(top_h * 0.54))
-        local yt_w    = math.max(46, math.floor(top_h * 1.65))
-        local yt_h    = math.max(14, math.floor(top_h * 0.64))
+        local right_x = bar_x + bar_w - pad_r
+        local yt_w    = math.max(44, math.floor(top_h * 1.55))
+        local yt_h    = math.max(15, math.floor(top_h * 0.62))
         local yt_x    = right_x - yt_w
         local yt_y    = top_cy - math.floor(yt_h / 2)
-        draw_round_rect(ass, yt_x, yt_y, yt_w, yt_h, 3, C_WHITE, A_OPAQUE, 0)
+        draw_round_rect(ass, yt_x, yt_y, yt_w, yt_h, 4, C_WHITE, A_OPAQUE, 0)
         local th = math.max(6, math.floor(yt_h * 0.54))
         local tw = math.max(6, math.floor(th * 0.90))
         local tx = yt_x + math.floor(yt_w * 0.16)
-        draw_triangle(ass, tx, top_cy - math.floor(th / 2), tx + tw, top_cy, tx, top_cy + math.floor(th / 2), TR_TEAL_BAND1, A_OPAQUE)
-        draw_text(ass, yt_x + math.floor(yt_w * 0.68), top_cy + 1, 5, "YT", math.max(10, math.floor(fs_yt * 0.86)), TR_TEAL_BAND2, A_OPAQUE, true, false)
+        draw_triangle(ass, tx, top_cy - math.floor(th / 2), tx + tw, top_cy, tx, top_cy + math.floor(th / 2), TR_TEAL_BANDS[3], A_OPAQUE)
+        draw_text(ass, yt_x + math.floor(yt_w * 0.68), top_cy + 1, 5, "YT", math.max(10, math.floor(yt_h * 0.68)),
+                  TR_TEAL_BANDS[3], A_OPAQUE, {font = "Liberation Sans", bold = true, shad = 0})
         badge_w = yt_w + 10
     else
-        -- Classic Comcast On Demand white "ON" with tiny play triangle in the O
-        badge_w = draw_on_badge(ass, bar_x + bar_w - pad_x, top_cy, top_h) + 10
+        badge_w = draw_on_badge(ass, bar_x + bar_w - pad_r, top_cy, top_h) + 10
     end
 
-    local title_max = math.max(100, bar_w - pad_x * 2 - badge_w - 10)
-    local title_txt = truncate_px(get_transport_title(), title_max, fs_title, false)
-    draw_text(ass, bar_x + pad_x, top_cy, 4, title_txt, fs_title, C_SOFT_WHITE, A_OPAQUE, false, true)
+    local title_max = math.max(100, bar_w - pad_l - pad_r - badge_w - 10)
+    local title_txt = truncate_px(get_transport_title(), title_max, fs_title, 0.45)
+    draw_text(ass, bar_x + pad_l, top_cy, 4, title_txt, fs_title, C_TR_TEXT, A_OPAQUE,
+              {font = "Liberation Sans", bold = false, fscx = 93, shad = 1.4, blur = 0.9, shad_c = C_TR_SHADOW, shad_a = "&H30&"})
 
-    -- ── Part B: Middle Glossy Blue Transport Bar + Green Progress Bar ─
-    draw_vgradient_rect(ass, bar_x, mid_y, bar_w, mid_h,
-                        {TR_MID_BAND0, "&HC0752E&", TR_MID_BAND1, "&HA55718&", TR_MID_BAND2, "&H87410E&", TR_MID_BAND3}, A_SLIGHT)
-    -- Crisp bright top highlight bevel + bottom bevel + dark outer edges
-    draw_rect(ass, bar_x, mid_y, bar_w, 2, TR_MID_HILITE, "&H15&", 0)
-    draw_rect(ass, bar_x, mid_y + mid_h - 2, bar_w, 2, TR_MID_BOT_RIM, "&H35&", 0)
-    draw_rect(ass, bar_x, mid_y, 1, mid_h, TR_OUTER_DARK, A_OPAQUE, 0)
-    draw_rect(ass, bar_x + bar_w - 1, mid_y, 1, mid_h, TR_OUTER_DARK, A_OPAQUE, 0)
-    draw_rect(ass, bar_x, mid_y + mid_h, bar_w, 1, TR_OUTER_DARK, A_OPAQUE, 0)
+    -- ── Part B: Glossy Steel-Cerulean Transport Bar + Chunky Green Track ─
+    draw_vgradient_rect(ass, bar_x, mid_y, bar_w, mid_h, TR_MID_BANDS, A_TR_MID)
+    -- Soft top highlight sheen and subtle bottom shadow edge (zero hard black strokes)
+    draw_rect(ass, bar_x, mid_y, bar_w, math.max(2, math.floor(wh * 0.003)), TR_MID_BANDS[1], "&H18&", 0)
+    draw_rect(ass, bar_x, mid_y + mid_h - 1, bar_w, 1, TR_MID_BOT_SOFT, "&H20&", 0)
 
-    local mid_cy  = mid_y + math.floor(mid_h * 0.52)
-    local fs_time = math.max(13, math.floor(mid_h * 0.54))
+    local mid_cy  = mid_y + math.floor(mid_h * 0.50)
+    local fs_time = math.max(15, math.floor(mid_h * 0.68))
+    local time_opts = {
+        font   = "Liberation Sans",
+        bold   = true,
+        fscx   = 92,
+        shad   = 1.4,
+        blur   = 0.9,
+        shad_c = C_TR_SHADOW,
+        shad_a = "&H2C&",
+    }
 
     local left_label  = meta.is_live and (trim(meta.time_slot) ~= "" and trim(meta.time_slot) or "LIVE") or "0:00"
-    local right_label = meta.is_live and "LIVE" or format_transport_time(total)
+    local right_label = meta.is_live and "LIVE" or format_time(total)
 
-    -- Reserve comfortable side slots for "0:00" and "1:37:43"
-    local side_w = math.max(58, math.floor(bar_w * 0.125))
-    draw_text(ass, bar_x + side_w - math.max(8, math.floor(pad_x * 0.5)), mid_cy, 6,
-              left_label, fs_time, C_SOFT_WHITE, A_OPAQUE, true, true)
-    draw_text(ass, bar_x + bar_w - side_w + math.max(8, math.floor(pad_x * 0.5)), mid_cy, 4,
-              right_label, fs_time, C_SOFT_WHITE, A_OPAQUE, true, true)
+    -- Reference ratio: green bar sits from ~13.8% to ~86.0% of bar width
+    local side_w = math.max(60, math.floor(bar_w * 0.138))
+    draw_text(ass, bar_x + side_w - math.max(10, math.floor(bar_w * 0.018)), mid_cy, 6,
+              left_label, fs_time, C_TR_TEXT, A_OPAQUE, time_opts)
+    draw_text(ass, bar_x + bar_w - side_w + math.max(10, math.floor(bar_w * 0.018)), mid_cy, 4,
+              right_label, fs_time, C_TR_TEXT, A_OPAQUE, time_opts)
 
-    -- Iconic full-width Comcast Green Progress Bar
-    local g_x = bar_x + side_w + math.max(4, math.floor(pad_x * 0.25))
-    local g_w = bar_w - (side_w * 2) - math.max(8, math.floor(pad_x * 0.5))
-    local g_h = math.max(12, math.floor(mid_h * 0.54))
+    -- Chunky emerald-green progress bar (~68% of middle bar height, matching ref2!)
+    local g_x = bar_x + side_w
+    local g_w = bar_w - (side_w * 2)
+    local g_h = math.max(18, math.floor(mid_h * 0.68))
     local g_y = mid_y + math.floor((mid_h - g_h) / 2)
 
-    -- Recessed dark-green outer groove
-    draw_round_rect(ass, g_x - 1, g_y - 1, g_w + 2, g_h + 2, 3, TR_GRN_GROOVE, A_OPAQUE, 0)
-    -- Full glossy Comcast green track
-    draw_vgradient_rect(ass, g_x, g_y, g_w, g_h, {TR_GRN_TOP, TR_GRN_MID, TR_GRN_BOT}, A_OPAQUE)
+    -- Soft subtle teal-green recessed edge (no harsh black border!)
+    draw_round_rect(ass, g_x - 1, g_y - 1, g_w + 2, g_h + 2, 4, TR_GRN_EDGE, "&H30&", 0)
+    -- Full chunky Comcast emerald-green track
+    draw_vgradient_rect(ass, g_x, g_y, g_w, g_h, TR_GRN_BANDS, A_OPAQUE)
 
-    -- Slightly brighter emerald sheen on the played portion to the left of the playhead
+    -- Subtly brighter played segment to left of playhead when mid-program
     local eff_progress = meta.is_live and 1.0 or progress
     local ph_rel = math.floor(g_w * eff_progress)
-    if ph_rel > 2 then
-        draw_vgradient_rect(ass, g_x, g_y, ph_rel, g_h, {TR_GRN_PLAY_TOP, TR_GRN_PLAY_MID, TR_GRN_PLAY_BOT}, A_OPAQUE)
+    if ph_rel > 4 then
+        draw_vgradient_rect(ass, g_x, g_y, ph_rel, g_h, TR_GRN_PLAY_BANDS, A_OPAQUE)
     end
 
-    -- Crisp bright white vertical playhead line (extends slightly above & below green bar)
-    local ph_x = g_x + ph_rel
-    local ph_w = math.max(2, math.floor(wh * 0.0042))
-    local ph_ext = math.max(2, math.floor(g_h * 0.18))
-    draw_rect(ass, ph_x - ph_w, g_y - ph_ext, ph_w * 3, g_h + ph_ext * 2, TR_PLAYHEAD_GLOW, A_GLOW, 0)
-    draw_rect(ass, ph_x - math.floor(ph_w / 2), g_y - ph_ext, ph_w, g_h + ph_ext * 2, C_WHITE, A_OPAQUE, 0)
+    -- Bright white vertical playhead needle extending clearly above & below green bar
+    local ph_x   = g_x + math.max(3, math.min(g_w - 3, ph_rel))
+    local ph_w   = math.max(2, math.floor(wh * 0.0044))
+    local ph_top = mid_y + math.max(2, math.floor(mid_h * 0.06))
+    local ph_bot = mid_y + mid_h - math.max(2, math.floor(mid_h * 0.06))
+    local ph_h   = ph_bot - ph_top
+    draw_rect(ass, ph_x - ph_w, ph_top, ph_w * 3, ph_h, TR_PLAYHEAD_GLOW, "&H75&", 0)
+    draw_rect(ass, ph_x - math.floor(ph_w / 2), ph_top, ph_w, ph_h, TR_PLAYHEAD_CORE, A_OPAQUE, 0)
 
-    -- ── Part C: Hanging Blue Transport Tab Docked Below Bar ──────────
-    local tab_w    = math.max(124, math.floor(bar_w * 0.245))
-    local tab_min  = bar_x + math.max(10, math.floor(pad_x * 0.85))
-    local tab_max  = bar_x + bar_w - tab_w - math.max(10, math.floor(pad_x * 0.85))
-    -- Track the white playhead line, anchored right under 0:00 at start like the reference
-    local tab_x    = math.floor(ph_x - tab_w * 0.48)
+    -- ── Part C: Bottom-Lit Hanging Blue Transport Tab ────────────────
+    -- Reference ratio: width ~24% of bar width; sits cleanly under left side at 0:00
+    -- and tracks the playhead as you scrub.
+    local tab_w   = math.max(132, math.floor(bar_w * 0.242))
+    local tab_min = bar_x + math.max(12, math.floor(bar_w * 0.028))
+    local tab_max = bar_x + bar_w - tab_w - math.max(12, math.floor(bar_w * 0.028))
+    local tab_x   = math.floor(ph_x - tab_w * 0.50)
     if tab_x < tab_min then tab_x = tab_min end
     if tab_x > tab_max then tab_x = tab_max end
 
-    -- Outer shadow + blue tab with rounded bottom corners
-    draw_half_round_rect(ass, tab_x - 2, tab_y, tab_w + 4, tab_h + 2, r_tab + 1, false, TR_OUTER_DARK, "&H30&", 0)
-    draw_half_round_rect(ass, tab_x, tab_y, tab_w, tab_h, r_tab, false, TR_TAB_BAND1, A_SLIGHT, 1.5, TR_TAB_RIM)
-    -- Subtle inner blue sheen bands
-    local inner_tab_h = math.max(4, tab_h - 4)
-    draw_rect(ass, tab_x + 2, tab_y + 1, tab_w - 4, math.floor(inner_tab_h * 0.45), TR_TAB_BAND0, "&H25&", 0)
-    draw_rect(ass, tab_x + 2, tab_y + math.floor(inner_tab_h * 0.72), tab_w - 4, math.max(2, math.floor(inner_tab_h * 0.28)), TR_TAB_BAND2, "&H30&", 0)
+    -- Inverted gradient (darker shadow tucked under bar -> bright glossy lip at bottom)
+    draw_vgradient_half_round(ass, tab_x, tab_y, tab_w, tab_h, r_tab, false, TR_TAB_BANDS, A_TR_TAB)
+    -- Soft bottom shadow bevel (no black border!)
+    draw_rect(ass, tab_x + r_tab, tab_y + tab_h - 1, tab_w - r_tab * 2, 1, TR_TAB_BOT_SOFT, "&H28&", 0)
 
-    -- Left side of tab: current timestamp
-    local tab_cy    = tab_y + math.floor(tab_h * 0.50)
-    local box_w     = math.max(40, math.floor(tab_w * 0.40))
-    local box_h     = math.max(16, math.floor(tab_h * 0.76))
-    local box_pad_r = math.max(5, math.floor(tab_w * 0.045))
+    -- Right half of tab: recessed smooth ocean-teal play-icon box
+    local box_w     = math.max(46, math.floor(tab_w * 0.42))
+    local box_h     = math.max(18, math.floor(tab_h * 0.78))
+    local box_pad_r = math.max(6, math.floor(tab_w * 0.042))
     local box_x     = tab_x + tab_w - box_w - box_pad_r
-    local box_y     = tab_y + math.floor((tab_h - box_h) / 2)
+    local box_y     = tab_y + math.floor((tab_h - box_h) * 0.42)
+    local box_r     = math.max(4, math.floor(box_h * 0.18))
 
-    local cur_ts    = meta.is_live and "LIVE" or format_transport_time(pos)
-    local ts_cx     = tab_x + math.floor((box_x - tab_x) / 2)
-    draw_text(ass, ts_cx, tab_cy + 1, 5, cur_ts, fs_time, C_SOFT_WHITE, A_OPAQUE, true, true)
+    draw_round_rect(ass, box_x, box_y, box_w, box_h, box_r, TR_BOX_FILL, A_OPAQUE, 0)
+    -- Soft inner recess top/left + light bottom/right highlight (matching ref2_left_crop.png)
+    draw_rect(ass, box_x + box_r, box_y, box_w - box_r * 2, 1, TR_BOX_IN_DARK, "&H35&", 0)
+    draw_rect(ass, box_x + box_r, box_y + box_h - 1, box_w - box_r * 2, 1, TR_BOX_IN_LIGHT, "&H38&", 0)
 
-    -- Right side of tab: recessed dark-blue box with crisp white transport vector icon
-    draw_round_rect(ass, box_x, box_y, box_w, box_h, 3, TR_BOX_BG, A_OPAQUE, 1, TR_BOX_SHADOW)
-    -- Subtle inner top shadow + bright bottom rim for authentic recessed look
-    draw_rect(ass, box_x + 2, box_y + 1, box_w - 4, 1, TR_BOX_SHADOW, A_OPAQUE, 0)
-    draw_rect(ass, box_x + 2, box_y + box_h - 1, box_w - 4, 1, TR_BOX_HILITE, "&H30&", 0)
+    -- Left half of tab: current timestamp
+    local tab_cy = tab_y + math.floor(tab_h * 0.46)
+    local cur_ts = meta.is_live and "LIVE" or format_time(pos)
+    local ts_cx  = tab_x + math.floor((box_x - tab_x) * 0.52)
+    draw_text(ass, ts_cx, tab_cy, 5, cur_ts, fs_time, C_TR_TEXT, A_OPAQUE, time_opts)
+
+    -- Crisp white vector Play / Pause / FF / REW icon centered inside recessed teal box
     draw_transport_icon(ass, box_x + math.floor(box_w / 2), box_y + math.floor(box_h / 2), box_h, state)
+end
+
+-- ── OVERLAY 3: On-Demand Controls Drawer (Audio / Subtitles / Crop / Skip / Stop) ─
+-- Kept completely separate from the pure i-Guide Info Banner; opens on DOWN / m
+-- (and automatically on Skip Intro/Credits prompts).
+local function draw_controls_drawer(ass, ww, wh)
+    local pos, total, remain, progress = get_playback_times()
+    local panel_h = math.floor(wh * 0.215)
+    local panel_y = wh - panel_h
+    local hdr_h   = math.floor(panel_h * 0.30)
+    local seam_h  = 2
+    local body_y  = panel_y + hdr_h + seam_h
+    local body_h  = panel_h - hdr_h - seam_h
+
+    local pad_x   = math.floor(ww * 0.05)
+    local lm      = pad_x
+    local rm      = ww - pad_x
+    local inner_w = rm - lm
+
+    -- Matching Comcast electric royal-blue chrome
+    draw_vgradient_rect(ass, 0, panel_y, ww, hdr_h, IG_HDR_BANDS, A_IG_HDR)
+    draw_rect(ass, 0, panel_y, ww, 2, IG_TOP_EDGE, "&H22&", 0)
+    draw_rect(ass, 0, panel_y + hdr_h, ww, seam_h, IG_SEAM_MID, A_OPAQUE, 0)
+    draw_vgradient_rect(ass, 0, body_y, ww, body_h, IG_BODY_BANDS, A_IG_BODY)
+    draw_rect(ass, 0, wh - 2, ww, 2, IG_BOT_EDGE1, A_OPAQUE, 0)
+
+    local hdr_cy   = panel_y + math.floor(hdr_h * 0.52)
+    local fs_hdr   = math.max(16, math.floor(hdr_h * 0.64))
+    local fs_sub   = math.max(12, math.floor(body_h * 0.19))
+    local hdr_opts = {font = "Liberation Sans Narrow", bold = true, fscx = 96, shad = 1.5, blur = 1.0, shad_c = C_IG_SHADOW}
+
+    local title_txt = truncate_px(get_clean_title(), math.floor(inner_w * 0.58), fs_hdr, 0.42)
+    draw_text(ass, lm, hdr_cy, 4, title_txt, fs_hdr, C_IG_TEXT, A_OPAQUE, hdr_opts)
+
+    local time_str = meta.is_live and (get_channel_label() .. " | LIVE")
+                  or (format_time(pos) .. " / " .. format_time(total) .. " (-" .. format_time(remain) .. ")")
+    draw_text(ass, rm, hdr_cy, 6, time_str, math.max(14, math.floor(fs_hdr * 0.88)), C_IG_TEXT, A_OPAQUE, hdr_opts)
+
+    -- Current track readout + slim seek bar
+    local has_sub = has_subtitle_tracks()
+    local track_line = "Audio: " .. get_audio_str() .. (has_sub and ("   |   Subtitles: " .. get_sub_str()) or "")
+    draw_text(ass, lm, body_y + math.floor(body_h * 0.18), 4,
+              truncate_px(track_line, inner_w, fs_sub, 0.46), fs_sub, CT_MUTED, A_OPAQUE,
+              {font = "Liberation Sans", bold = true, fscx = 94, shad = 1.2, blur = 0.8, shad_c = C_IG_SHADOW})
+
+    if not meta.is_live then
+        local sbar_y = body_y + math.floor(body_h * 0.34)
+        local sbar_h = math.max(7, math.floor(body_h * 0.10))
+        local sbar_r = math.floor(sbar_h / 2)
+        local focused_bar = (focus_row == 0)
+        draw_round_rect(ass, lm, sbar_y, inner_w, sbar_h, sbar_r, CT_BAR_BG, A_OPAQUE,
+                        focused_bar and 1.5 or 1, focused_bar and CT_YELLOW_FILL or CT_PILL_RIM)
+        local fill_w = math.floor((inner_w - 2) * progress)
+        if fill_w > 0 then
+            draw_round_rect(ass, lm + 1, sbar_y + 1, fill_w, math.max(2, sbar_h - 2),
+                            math.max(1, math.floor((sbar_h - 2) / 2)),
+                            focused_bar and CT_YELLOW_FILL or CT_BAR_GREEN, A_OPAQUE, 0)
+        end
+    end
+
+    -- Interactive Comcast Pill Buttons Row
+    local btn_h    = math.max(22, math.floor(body_h * 0.34))
+    local btn_y    = body_y + body_h - btn_h - math.max(6, math.floor(body_h * 0.10))
+    local btn_r    = math.floor(btn_h / 2)
+    local btn_gap  = math.max(8, math.floor(inner_w * 0.015))
+    local fs_btn   = math.max(12, math.floor(btn_h * 0.56))
+    local stop_w   = math.max(58, math.floor(inner_w * 0.105))
+    local left_btns = build_left_btns(has_sub, has_playlist(), inner_w)
+    local stop_idx  = #left_btns + 1
+
+    local bx = lm
+    for i, btn in ipairs(left_btns) do
+        local sel = (focus_row == 1 and focus_btn == i)
+        draw_round_rect(ass, bx, btn_y, btn.width, btn_h, btn_r,
+                        sel and CT_YELLOW_FILL or CT_PILL_BLUE, A_OPAQUE, 1.5,
+                        sel and C_WHITE or CT_PILL_RIM)
+        draw_text(ass, bx + math.floor(btn.width / 2), btn_y + math.floor(btn_h / 2) + 1, 5,
+                  btn.label, fs_btn, sel and C_DARK_TEXT or C_WHITE, A_OPAQUE,
+                  {font = "Liberation Sans", bold = true, shad = sel and 0 or 1.2, shad_c = C_IG_SHADOW})
+        bx = bx + btn.width + btn_gap
+    end
+
+    local stop_x = rm - stop_w
+    local stop_sel = (focus_row == 1 and focus_btn == stop_idx)
+    draw_round_rect(ass, stop_x, btn_y, stop_w, btn_h, btn_r,
+                    stop_sel and CT_YELLOW_FILL or CT_PILL_BLUE, A_OPAQUE, 1.5,
+                    stop_sel and C_WHITE or CT_PILL_RIM)
+    draw_text(ass, stop_x + math.floor(stop_w / 2), btn_y + math.floor(btn_h / 2) + 1, 5,
+              "Stop", fs_btn, stop_sel and C_DARK_TEXT or C_WHITE, A_OPAQUE,
+              {font = "Liberation Sans", bold = true, shad = stop_sel and 0 or 1.2, shad_c = C_IG_SHADOW})
 end
 
 -- ── Main Draw Dispatch ───────────────────────────────────────────────────────
@@ -1110,6 +1247,8 @@ local function draw_osd()
     local ass = assdraw.ass_new()
     if osd_mode == "transport" then
         draw_transport_bar(ass, ww, wh)
+    elseif osd_mode == "controls" then
+        draw_controls_drawer(ass, ww, wh)
     else
         draw_info_banner(ass, ww, wh)
     end
@@ -1138,6 +1277,7 @@ local function unbind_osd_keys()
     mp.remove_key_binding("osd-esc")
     mp.remove_key_binding("osd-bs")
     mp.remove_key_binding("osd-info")
+    mp.remove_key_binding("osd-menu")
 end
 
 local function hide_osd()
@@ -1154,6 +1294,8 @@ local function reset_idle_timer(custom_timeout)
     if not timeout then
         if osd_mode == "transport" then
             timeout = mp.get_property_bool("pause", false) and PAUSED_TIMEOUT or TRANSPORT_TIMEOUT
+        elseif osd_mode == "controls" then
+            timeout = CONTROLS_TIMEOUT
         else
             timeout = INFO_TIMEOUT
         end
@@ -1165,19 +1307,55 @@ local function reset_idle_timer(custom_timeout)
     end)
 end
 
-local function info_button_count()
-    local ww, wh = mp.get_osd_size()
-    local inner_w = math.max(300, math.floor(ww * 0.935 * 0.94))
+local function controls_button_count()
+    local ww = mp.get_osd_size()
+    local inner_w = math.max(300, math.floor(ww * 0.90))
     return #build_left_btns(has_subtitle_tracks(), has_playlist(), inner_w) + 1
 end
 
 local function handle_osd_key(action)
-    if osd_mode == "transport" then
-        if action == "up" or action == "down" or action == "info" then
-            -- Smoothly transition from green scrubbing bar to full i-Guide Info Banner
-            osd_mode = "info"
+    if osd_mode == "info" then
+        if action == "down" or action == "menu" then
+            osd_mode = "controls"
             focus_row = 1
+            reset_idle_timer(CONTROLS_TIMEOUT)
+            draw_osd()
+            return
+        elseif action == "left" then
+            flash_trick("REW")
+            mp.command("no-osd seek -" .. SEEK_SECONDS)
+            osd_mode = "transport"
+            reset_idle_timer(TRANSPORT_TIMEOUT)
+            draw_osd()
+            return
+        elseif action == "right" then
+            flash_trick("FF")
+            mp.command("no-osd seek " .. SEEK_SECONDS)
+            osd_mode = "transport"
+            reset_idle_timer(TRANSPORT_TIMEOUT)
+            draw_osd()
+            return
+        elseif action == "enter" or action == "space" then
+            last_trick = ""
+            mp.command("no-osd cycle pause")
+            osd_mode = "transport"
+            reset_idle_timer()
+            draw_osd()
+            return
+        elseif action == "up" or action == "info" or action == "esc" then
+            hide_osd()
+            return
+        end
+    elseif osd_mode == "transport" then
+        if action == "up" or action == "info" then
+            osd_mode = "info"
             reset_idle_timer(INFO_TIMEOUT)
+            draw_osd()
+            return
+        elseif action == "down" or action == "menu" then
+            osd_mode = "controls"
+            focus_row = 1
+            reset_idle_timer(CONTROLS_TIMEOUT)
             draw_osd()
             return
         elseif action == "left" then
@@ -1202,10 +1380,15 @@ local function handle_osd_key(action)
             hide_osd()
             return
         end
-    elseif osd_mode == "info" then
-        reset_idle_timer(INFO_TIMEOUT)
+    elseif osd_mode == "controls" then
+        reset_idle_timer(CONTROLS_TIMEOUT)
         if action == "up" then
-            focus_row = meta.is_live and 1 or 0
+            if focus_row == 1 and not meta.is_live then
+                focus_row = 0
+            else
+                osd_mode = "info"
+                reset_idle_timer(INFO_TIMEOUT)
+            end
         elseif action == "down" then
             focus_row = 1
         elseif action == "left" then
@@ -1213,7 +1396,7 @@ local function handle_osd_key(action)
                 flash_trick("REW")
                 mp.command("no-osd seek -" .. SEEK_SECONDS)
             else
-                local total_btns = info_button_count()
+                local total_btns = controls_button_count()
                 focus_btn = focus_btn > 1 and (focus_btn - 1) or total_btns
             end
         elseif action == "right" then
@@ -1221,13 +1404,13 @@ local function handle_osd_key(action)
                 flash_trick("FF")
                 mp.command("no-osd seek " .. SEEK_SECONDS)
             else
-                local total_btns = info_button_count()
+                local total_btns = controls_button_count()
                 focus_btn = focus_btn < total_btns and (focus_btn + 1) or 1
             end
         elseif action == "enter" then
             if focus_row == 1 then
                 local ww = mp.get_osd_size()
-                local inner_w = math.max(300, math.floor(ww * 0.935 * 0.94))
+                local inner_w = math.max(300, math.floor(ww * 0.90))
                 local btns = build_left_btns(has_subtitle_tracks(), has_playlist(), inner_w)
                 local clamped = math.min(focus_btn, #btns + 1)
                 if clamped <= #btns then
@@ -1242,7 +1425,10 @@ local function handle_osd_key(action)
         elseif action == "space" then
             last_trick = ""
             mp.command("no-osd cycle pause")
-        elseif action == "info" or action == "esc" then
+        elseif action == "info" then
+            osd_mode = "info"
+            reset_idle_timer(INFO_TIMEOUT)
+        elseif action == "menu" or action == "esc" then
             hide_osd()
             return
         end
@@ -1262,12 +1448,13 @@ local function bind_osd_keys()
     mp.add_forced_key_binding("ESC",   "osd-esc",   function() handle_osd_key("esc")   end)
     mp.add_forced_key_binding("BS",    "osd-bs",    function() handle_osd_key("esc")   end)
     mp.add_forced_key_binding("i",     "osd-info",  function() handle_osd_key("info")  end)
+    mp.add_forced_key_binding("m",     "osd-menu",  function() handle_osd_key("menu")  end)
 end
 
 local function show_osd(mode, timeout_override)
     mp.commandv("script-message", "240mp-osd-volume-hide")
     osd_mode = mode
-    if mode == "info" then
+    if mode == "controls" then
         focus_row = 1
     end
     bind_osd_keys()
@@ -1284,7 +1471,11 @@ mp.register_script_message("240mp-osd-menu-hide", function()
 end)
 
 mp.register_script_message("240mp-osd-menu-show", function()
-    show_osd("info", INFO_TIMEOUT)
+    show_osd(skip_active and "controls" or "info")
+end)
+
+mp.register_script_message("240mp-osd-controls-show", function()
+    show_osd("controls", CONTROLS_TIMEOUT)
 end)
 
 mp.register_script_message("240mp-osd-transport-show", function(trick)
@@ -1308,16 +1499,19 @@ end)
 mp.register_script_message("skip-overlay-state", function(state)
     skip_active = (state == "1")
     if skip_active then focus_btn = 1 end
-    if osd_mode == "info" then draw_osd() end
+    if osd_mode == "controls" then draw_osd() end
 end)
 
 -- ── Idle / Default Key Bindings (when OSD is hidden) ─────────────────────────
-mp.add_forced_key_binding("UP",   "open_info_up",   function() show_osd("info", INFO_TIMEOUT) end)
-mp.add_forced_key_binding("DOWN", "open_info_down", function() show_osd("info", INFO_TIMEOUT) end)
-mp.add_forced_key_binding("i",    "open_info_i",    function() show_osd("info", INFO_TIMEOUT) end)
-mp.add_forced_key_binding("MENU", "open_info_menu", function() show_osd("info", INFO_TIMEOUT) end)
+-- UP / i open pure classic Comcast i-Guide Info Banner
+mp.add_forced_key_binding("UP",   "open_info_up",     function() show_osd("info", INFO_TIMEOUT) end)
+mp.add_forced_key_binding("i",    "open_info_i",      function() show_osd("info", INFO_TIMEOUT) end)
+-- DOWN / m / MENU open interactive Track & Playback Controls Drawer (also used by Skip prompt)
+mp.add_forced_key_binding("DOWN", "open_ctrl_down",   function() show_osd("controls", CONTROLS_TIMEOUT) end)
+mp.add_forced_key_binding("m",    "open_ctrl_m",      function() show_osd("controls", CONTROLS_TIMEOUT) end)
+mp.add_forced_key_binding("MENU", "open_ctrl_menu",   function() show_osd("controls", CONTROLS_TIMEOUT) end)
 
--- Scrubbing / transport keys open the classic Comcast green-bar transport overlay
+-- Scrubbing / transport keys open the classic Comcast green-bar scrubber
 mp.add_forced_key_binding("LEFT", "open_transport_left", function()
     flash_trick("REW")
     mp.command("no-osd seek -" .. SEEK_SECONDS)
@@ -1345,16 +1539,15 @@ end)
 mp.add_key_binding("ESC", "bg-esc", function() mp.command("quit") end)
 mp.add_key_binding("BS",  "bg-bs",  function() mp.command("quit") end)
 
--- Redraw promptly when pause state changes (e.g. via external IPC or HID media key)
 mp.observe_property("pause", "bool", function()
     if osd_mode ~= "none" then draw_osd() end
 end)
 
--- Brief classic Comcast i-Guide info banner on stream start / channel tune
+-- Brief pure Comcast i-Guide info banner on stream start / channel tune
 mp.register_event("file-loaded", function()
     local preview_mode = mp.get_opt("osc-preview-mode")
-    if preview_mode == "info" then
-        show_osd("info", 60)
+    if preview_mode == "info" or preview_mode == "controls" then
+        show_osd(preview_mode, 60)
         return
     elseif preview_mode == "transport" then
         local pt = mp.get_opt("osc-preview-trick")

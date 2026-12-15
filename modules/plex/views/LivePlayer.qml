@@ -82,6 +82,9 @@ FocusScope {
         } else if (event.key === Qt.Key_I) {
             mpvController.sendKey("i")
             event.accepted = true
+        } else if (event.key === Qt.Key_M) {
+            mpvController.sendKey("m")
+            event.accepted = true
         }
     }
 
