@@ -113,22 +113,25 @@ local function change_volume(delta)
     show_volume_bar()
 end
 
--- Run a seek/chapter command, then open the nav menu (mpv-osc.lua) so the new
--- position is shown.
-local function seek_with_menu(command)
+-- Run a seek/chapter command, then show the classic Comcast green-bar transport
+-- overlay (mpv-osc.lua) so the updated position & trick icon are shown.
+local function seek_with_transport(command, trick)
     mp.command(command)
-    mp.commandv("script-message", "240mp-osd-menu-show")
+    mp.commandv("script-message", "240mp-osd-transport-show", trick or "")
 end
 
 mp.add_forced_key_binding("VOLUME_UP",   "mk-vol-up",   function() change_volume(VOLUME_STEP)  end, {repeatable = true})
 mp.add_forced_key_binding("VOLUME_DOWN", "mk-vol-down", function() change_volume(-VOLUME_STEP) end, {repeatable = true})
 mp.add_forced_key_binding("MUTE",        "mk-mute",     function() mp.command("no-osd cycle mute"); show_volume_bar() end)
 
-mp.add_forced_key_binding("PLAYPAUSE", "mk-playpause", function() mp.command("cycle pause") end)
+mp.add_forced_key_binding("PLAYPAUSE", "mk-playpause", function()
+    mp.command("no-osd cycle pause")
+    mp.commandv("script-message", "240mp-osd-transport-show", "TOGGLE")
+end)
 mp.add_forced_key_binding("STOP",      "mk-stop",      function() mp.command("quit") end)
 
-mp.add_forced_key_binding("FORWARD", "mk-forward", function() seek_with_menu("no-osd seek " .. SEEK_FORWARD) end)
-mp.add_forced_key_binding("REWIND",  "mk-rewind",  function() seek_with_menu("no-osd seek -" .. SEEK_BACK) end)
+mp.add_forced_key_binding("FORWARD", "mk-forward", function() seek_with_transport("no-osd seek " .. SEEK_FORWARD, "FF") end)
+mp.add_forced_key_binding("REWIND",  "mk-rewind",  function() seek_with_transport("no-osd seek -" .. SEEK_BACK, "REW") end)
 
-mp.add_forced_key_binding("NEXT", "mk-next", function() seek_with_menu("no-osd add chapter 1") end)
-mp.add_forced_key_binding("PREV", "mk-prev", function() seek_with_menu("no-osd add chapter -1") end)
+mp.add_forced_key_binding("NEXT", "mk-next", function() seek_with_transport("no-osd add chapter 1", "FF") end)
+mp.add_forced_key_binding("PREV", "mk-prev", function() seek_with_transport("no-osd add chapter -1", "REW") end)

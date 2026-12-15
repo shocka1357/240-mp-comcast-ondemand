@@ -40,6 +40,20 @@ FocusScope {
 
     focus: true
 
+    function buildMediaMeta(it) {
+        var v = it || ({})
+        return {
+            title:         v.title || "YouTube",
+            subtitle:      v.channelName || "",
+            channel_label: "YOUTUBE",
+            source_badge:  "YT",
+            time_slot:     v.channelName || "",
+            rating:        "",
+            summary:       v.description || "",
+            is_live:       false
+        }
+    }
+
     function doPlay(startMs) {
         overlayVisible = false
         lastStartMs = startMs
@@ -49,7 +63,7 @@ FocusScope {
             queueBase = queuePos
             rest = queue.slice(queuePos + 1).map(function(v) { return v.url })
         }
-        mpvController.loadAndPlay(videoUrl, startMs / 1000.0, 0, -2, [], [], false, -1, 0.0, "", false, "", false, [], 0.0, false, ytdlArgs, "", rest)
+        mpvController.loadAndPlay(videoUrl, startMs / 1000.0, 0, -2, [], [], false, -1, 0.0, "", false, "", false, [], 0.0, false, ytdlArgs, "", rest, buildMediaMeta(item))
     }
 
     function shuffled(list) {
@@ -146,6 +160,9 @@ FocusScope {
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 mpvController.sendKey("ENTER")
                 event.accepted = true
+            } else if (event.key === Qt.Key_I) {
+                mpvController.sendKey("i")
+                event.accepted = true
             }
         }
     }
@@ -173,6 +190,7 @@ FocusScope {
                                     playerRoot.lastKnownDurationMs)
             playerRoot.queuePos = idx
             playerRoot.item = playerRoot.queue[idx]
+            mpvController.updateMediaMetadata(playerRoot.buildMediaMeta(playerRoot.item))
             playerRoot.lastKnownPositionMs = 0
             playerRoot.lastKnownDurationMs = 0
             playerRoot.finalsStale = true

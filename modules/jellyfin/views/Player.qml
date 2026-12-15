@@ -424,17 +424,27 @@ FocusScope {
                 "--script-opts-append=audio-cycle=" + (audioStreams.length > 0 ? "1" : "0")
             ]
 
+            var meta = {
+                title: itemTitle || "Jellyfin",
+                channel_label: "ON DEMAND",
+                source_badge: "ON"
+            }
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
                                        -1, -2, [], [], false, -1, 0.0, "",
-                                       false, "", false, [], 0.0, false, extra, jfToken)
+                                       false, "", false, [], 0.0, false, extra, jfToken, [], meta)
         } else {
             // Direct play: file served whole. audioIdx is 0-based → mpv's 1-based
             // --aid; subtitles come from buildSubArgs (sidecars + --sid).
             var audioTrack = audioStreams.length > 0 ? audioIdx + 1 : 0
             var sub = buildSubArgs()
+            var dmeta = {
+                title: itemTitle || "Jellyfin",
+                channel_label: "ON DEMAND",
+                source_badge: "ON"
+            }
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
                                        audioTrack, sub.track, sub.urls, [], false, -1, 0.0, "",
-                                       false, "", false, sub.titles, 0.0, false, [], jfToken)
+                                       false, "", false, sub.titles, 0.0, false, [], jfToken, [], dmeta)
         }
     }
 

@@ -395,17 +395,27 @@ FocusScope {
             // direct play. Only image subs are burnt in, and buildSubArgs returns
             // --sid=no for those.
             var tsub = buildSubArgs()
+            var meta = {
+                title: itemTitle || "Emby",
+                channel_label: "ON DEMAND",
+                source_badge: "ON"
+            }
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
                                        -1, tsub.track, tsub.urls, [], false, -1, 0.0, "",
-                                       false, "", false, tsub.titles, 0.0, false, [], embyToken)
+                                       false, "", false, tsub.titles, 0.0, false, [], embyToken, [], meta)
         } else {
             // Direct play: file served whole. audioIdx is 0-based → mpv's 1-based
             // --aid; subtitles come from buildSubArgs (sidecars + --sid).
             var audioTrack = audioStreams.length > 0 ? audioIdx + 1 : 0
             var sub = buildSubArgs()
+            var dmeta = {
+                title: itemTitle || "Emby",
+                channel_label: "ON DEMAND",
+                source_badge: "ON"
+            }
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
                                        audioTrack, sub.track, sub.urls, [], false, -1, 0.0, "",
-                                       false, "", false, sub.titles, 0.0, false, [], embyToken)
+                                       false, "", false, sub.titles, 0.0, false, [], embyToken, [], dmeta)
         }
     }
 

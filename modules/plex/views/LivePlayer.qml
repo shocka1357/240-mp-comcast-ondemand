@@ -15,7 +15,8 @@ FocusScope {
     signal goBack()
 
     // The channel to watch: { channelId, number, title }.
-    property var    channel:   navParams.channel || ({})
+    property var    channel:         navParams.channel || ({})
+    property var    liveProgramInfo: ({})
 
     property string sessionId:     ""
     property string streamUrl:     ""
@@ -78,17 +79,46 @@ FocusScope {
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             mpvController.sendKey("ENTER")
             event.accepted = true
+        } else if (event.key === Qt.Key_I) {
+            mpvController.sendKey("i")
+            event.accepted = true
+        }
+    }
+
+    function buildLiveMediaMeta() {
+        var chNum = channel.number ? String(channel.number).trim() : ""
+        var chName = (channel.title || channel.callSign || "").trim()
+        var chLabel = (chNum !== "" && chName !== "")
+                      ? (chNum + " " + chName)
+                      : (chName !== "" ? chName : (chNum !== "" ? ("Ch " + chNum) : "LIVE TV"))
+        var progTitle = (liveProgramInfo && liveProgramInfo.title) ? liveProgramInfo.title : (chName || "Live TV")
+        return {
+            title:         progTitle,
+            subtitle:      (liveProgramInfo && liveProgramInfo.subtitle) ? liveProgramInfo.subtitle : "",
+            channel_label: chLabel,
+            source_badge:  "LIVE",
+            time_slot:     (liveProgramInfo && liveProgramInfo.timeSlot) ? liveProgramInfo.timeSlot : "LIVE",
+            rating:        (liveProgramInfo && liveProgramInfo.contentRating) ? liveProgramInfo.contentRating : "",
+            summary:       (liveProgramInfo && liveProgramInfo.summary) ? liveProgramInfo.summary : "",
+            duration_ms:   (liveProgramInfo && liveProgramInfo.duration) ? liveProgramInfo.duration : 0,
+            is_live:       true
         }
     }
 
     Connections {
         target: plexBackend
 
+        function onLiveProgramInfoReady(info) {
+            livePlayerRoot.liveProgramInfo = info || ({})
+        }
+
         function onStreamUrlReady(url, plexToken) {
             livePlayerRoot.streamUrl = url
             livePlayerRoot.plexToken = plexToken
             // Live always transcodes (HLS): no separate audio/sub tracks to pick.
-            mpvController.loadAndPlay(url, 0, 0, -1, [], [], false, -1, 0.0, plexToken)
+            mpvController.loadAndPlay(url, 0, 0, -1, [], [], false, -1, 0.0, plexToken,
+                                      false, "", false, [], 0.0, false, [], "", [],
+                                      livePlayerRoot.buildLiveMediaMeta())
         }
 
         function onErrorOccurred(msg) {

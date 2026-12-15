@@ -215,7 +215,12 @@ FocusScope {
     }
 
     function play(startMs, plPos, shuffle) {
-        mpvController.loadAndPlay(filePath, startMs > 0 ? startMs / 1000.0 : 0.0, 0, subFlag, [], subtitleLangs, loopOn, plPos, 0.0, "", false, "", shuffle, [], imageDurationSec, imageContent)
+        var meta = {
+            title: itemTitle || "",
+            channel_label: "ON DEMAND",
+            source_badge: "ON"
+        }
+        mpvController.loadAndPlay(filePath, startMs > 0 ? startMs / 1000.0 : 0.0, 0, subFlag, [], subtitleLangs, loopOn, plPos, 0.0, "", false, "", shuffle, [], imageDurationSec, imageContent, [], "", [], meta)
     }
 
     Rectangle {

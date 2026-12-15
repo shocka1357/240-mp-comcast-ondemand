@@ -195,6 +195,7 @@ signals:
     void cardError(const QString &message);
 
     void liveChannelsLoaded(const QVariant &channels);
+    void liveProgramInfoReady(const QVariantMap &info);
 
     void dynamicOptionsReady(const QString &key, const QVariant &options);
 

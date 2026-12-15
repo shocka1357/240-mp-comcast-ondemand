@@ -20,7 +20,17 @@ FocusScope {
     property string sessionId:    navParams.sessionId    || ""
     property int    viewOffset:   navParams.viewOffset   || 0
     property string forceStartMode: navParams.forceStartMode || ""
-    property string itemTitle:    navParams.title        || ""
+    property string itemTitle:        navParams.title            || ""
+    property string editionTitle:     navParams.editionTitle     || ""
+    property string itemType:         navParams.itemType         || ""
+    property string grandparentTitle: navParams.grandparentTitle || ""
+    property int    parentIndex:      navParams.parentIndex      || 0
+    property int    episodeIndex:     navParams.episodeIndex     || 0
+    property string itemYear:         navParams.year ? String(navParams.year) : ""
+    property int    itemDuration:     navParams.duration         || 0
+    property string durationDisplay:  navParams.durationDisplay  || ""
+    property string contentRating:    navParams.contentRating    || ""
+    property string itemSummary:      navParams.summary          || ""
     property var    audioStreams:     navParams.audioStreams     || []
     property var    subtitleStreams:  navParams.subtitleStreams  || []
     property int    audioIdx:    0
@@ -127,6 +137,9 @@ FocusScope {
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 mpvController.sendKey("ENTER")
                 event.accepted = true
+            } else if (event.key === Qt.Key_I) {
+                mpvController.sendKey("i")
+                event.accepted = true
             }
         }
     }
@@ -231,16 +244,63 @@ FocusScope {
         startTimer.restart()
     }
 
+    function buildMediaMeta() {
+        var displayTitle = itemTitle
+        var subLine = ""
+        if (itemType === "episode" && grandparentTitle !== "") {
+            displayTitle = grandparentTitle
+            var epCode = ""
+            if (parentIndex > 0 && episodeIndex > 0) {
+                var sn = parentIndex < 10 ? ("0" + parentIndex) : String(parentIndex)
+                var en = episodeIndex < 10 ? ("0" + episodeIndex) : String(episodeIndex)
+                epCode = "S" + sn + "E" + en
+            }
+            if (epCode !== "" && itemTitle !== "")
+                subLine = epCode + " \u00B7 " + itemTitle
+            else if (epCode !== "")
+                subLine = epCode
+            else
+                subLine = itemTitle
+        } else {
+            if (editionTitle !== "" && displayTitle !== "")
+                displayTitle = displayTitle + " (" + editionTitle + ")"
+            var metaParts = []
+            if (itemYear !== "" && itemYear !== "0") metaParts.push(itemYear)
+            if (durationDisplay !== "") metaParts.push(durationDisplay)
+            subLine = metaParts.join(" \u00B7 ")
+        }
+
+        var timeSlotParts = []
+        if (itemYear !== "" && itemYear !== "0") timeSlotParts.push(itemYear)
+        if (durationDisplay !== "") timeSlotParts.push(durationDisplay)
+
+        return {
+            title:         displayTitle || "On Demand",
+            subtitle:      subLine,
+            channel_label: "ON DEMAND",
+            source_badge:  "ON",
+            time_slot:     timeSlotParts.join(" \u00B7 "),
+            rating:        contentRating,
+            summary:       itemSummary,
+            year:          itemYear,
+            duration_ms:   itemDuration,
+            is_live:       false
+        }
+    }
+
     function doStartPlayback(offsetMs) {
+        var meta = buildMediaMeta()
         if (isTranscoding) {
             // Transcode covers the full timeline (requested at offset 0), so seek mpv
             // to the resume point. This keeps everything before offsetMs seekable, so
             // the user can rewind past the resume point.
-            mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0, 0, -1, [], [], false, -1, 0.0, plexToken)
+            mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0, 0, -1, [], [], false, -1, 0.0, plexToken,
+                                      false, "", false, [], 0.0, false, [], "", [], meta)
         } else {
             var sub = buildSubArgs()
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
-                                       audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken)
+                                       audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken,
+                                       false, "", false, [], 0.0, false, [], "", [], meta)
         }
     }
 
@@ -328,7 +388,8 @@ FocusScope {
                 // Fallback transcode was requested at offset 0 (full timeline), so seek
                 // mpv to the resume point — keeps everything before it seekable.
                 var sub = buildSubArgs()
-                mpvController.loadAndPlay(url, viewOffset / 1000.0, audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken)
+                mpvController.loadAndPlay(url, viewOffset / 1000.0, audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken,
+                                          false, "", false, [], 0.0, false, [], "", [], buildMediaMeta())
                 return
             }
         }
@@ -363,13 +424,23 @@ FocusScope {
     // Swap the player's context to the next episode in place (no navigation) and
     // begin playing it from the beginning, carrying over the track languages.
     function advanceToEpisode(detail) {
-        ratingKey   = detail.ratingKey
-        partKey     = detail.partKey      || ""
-        partId      = detail.partId       || ""
-        itemTitle   = detail.title        || ""
-        audioStreams    = detail.audioStreams    || []
-        subtitleStreams = detail.subtitleStreams || []
-        isTranscoding   = detail.forceTranscode  || false
+        ratingKey        = detail.ratingKey
+        partKey          = detail.partKey          || ""
+        partId           = detail.partId           || ""
+        itemTitle        = detail.title            || ""
+        editionTitle     = detail.editionTitle     || ""
+        itemType         = detail.type             || ""
+        grandparentTitle = detail.grandparentTitle || ""
+        parentIndex      = detail.parentIndex      || 0
+        episodeIndex     = detail.index            || 0
+        itemYear         = detail.year ? String(detail.year) : ""
+        itemDuration     = detail.duration         || 0
+        durationDisplay  = detail.durationDisplay  || ""
+        contentRating    = detail.contentRating    || ""
+        itemSummary      = detail.summary          || ""
+        audioStreams     = detail.audioStreams     || []
+        subtitleStreams  = detail.subtitleStreams  || []
+        isTranscoding    = detail.forceTranscode   || false
 
         // Recompute the image-subtitle IDs for THIS episode (stream IDs are
         // per-file), mirroring Item.qml's build before the initial hand-off.
