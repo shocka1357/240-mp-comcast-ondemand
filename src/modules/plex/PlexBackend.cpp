@@ -706,6 +706,7 @@ void PlexBackend::performUserSwitch(const QString &userId, const QString &pin,
             QJsonObject a = loadAuth();
             a["active_user_id"]    = userId;
             a["active_user_token"] = masterToken; // always master JWT for plex.tv API
+            ++m_librariesReqSeq;
 
             if (owner) {
                 // Swap JWT-bearing entries for the legacy switch token so PMS accepts them
@@ -1394,6 +1395,7 @@ void PlexBackend::select_server(const QString &machineId) {
     // ratingKeys are server-local, so a cached year would be attributed to
     // whatever unrelated show holds that key on the new server.
     m_showYears.clear();
+    ++m_librariesReqSeq;
 
     auth["active_server_uri"]        = server["uri"].toString();
     auth["active_server_machine_id"] = machineId;
@@ -1421,6 +1423,7 @@ void PlexBackend::logout() {
         QFile::remove(m_dataRoot + "/plex_key.pem");
         m_clientId.clear();
         m_deviceVerified = false;
+        ++m_librariesReqSeq;
         emit logoutComplete();
         emit authStateChanged();
     };
@@ -1469,12 +1472,15 @@ void PlexBackend::deleteDeviceThenAuth(const QString &token, std::function<void(
 // ---------------------------------------------------------------------------
 
 void PlexBackend::load_libraries() {
-    checkAndRefreshOnStartup([this]() {
+    const quint64 seq = ++m_librariesReqSeq;
+    checkAndRefreshOnStartup([this, seq]() {
+        if (seq != m_librariesReqSeq) return;
         load_libraries_impl();
     });
 }
 
 void PlexBackend::load_libraries_impl() {
+    const quint64 seq = ++m_librariesReqSeq;
     QString uri   = serverUrl();
     QString token = serverToken();
     if (uri.isEmpty()) { emit errorOccurred("NO SERVER CONFIGURED"); return; }
@@ -1490,8 +1496,9 @@ void PlexBackend::load_libraries_impl() {
     QUrlQuery cwq; cwq.addQueryItem("limit","1");
     cwUrl.setQuery(cwq);
     auto *cwReply = plexGet(cwUrl, token);
-    connect(cwReply, &QNetworkReply::finished, this, [this, cwReply, uri, token]() {
+    connect(cwReply, &QNetworkReply::finished, this, [this, cwReply, uri, token, seq]() {
         cwReply->deleteLater();
+        if (seq != m_librariesReqSeq) return;
         bool hasCw = false;
         if (cwReply->error() == QNetworkReply::NoError) {
             QJsonArray hubs = QJsonDocument::fromJson(cwReply->readAll())
@@ -1500,8 +1507,9 @@ void PlexBackend::load_libraries_impl() {
         }
 
         auto *secReply = plexGet(QUrl(uri + "/library/sections"), token);
-        connect(secReply, &QNetworkReply::finished, this, [this, secReply, hasCw]() {
+        connect(secReply, &QNetworkReply::finished, this, [this, secReply, hasCw, seq]() {
             secReply->deleteLater();
+            if (seq != m_librariesReqSeq) return;
             int secStatus = secReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (secReply->error() != QNetworkReply::NoError) {
                 if (secStatus == 498) {
@@ -1585,8 +1593,9 @@ void PlexBackend::load_libraries_impl() {
             bool hadCw = hasCw;
             auto *dvrReply = plexGet(QUrl(uri + "/livetv/dvrs"), token);
             connect(dvrReply, &QNetworkReply::finished, this,
-                    [this, dvrReply, items, hadCw]() mutable {
+                    [this, dvrReply, items, hadCw, seq]() mutable {
                 dvrReply->deleteLater();
+                if (seq != m_librariesReqSeq) return;
                 bool hasLive = false;
                 if (dvrReply->error() == QNetworkReply::NoError) {
                     QJsonArray dvrs = QJsonDocument::fromJson(dvrReply->readAll())

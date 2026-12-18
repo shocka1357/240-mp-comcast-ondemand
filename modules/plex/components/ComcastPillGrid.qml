@@ -14,15 +14,33 @@ Item {
     readonly property int pageSize: rowsPerPage * cols
 
     readonly property int totalPages: Math.max(1, Math.ceil(items.length / pageSize))
-    readonly property int currentPage: items.length > 0 ? Math.floor(currentIndex / pageSize) : 0
+    readonly property int safeIndex: items.length > 0 ? Math.max(0, Math.min(currentIndex, items.length - 1)) : 0
+    readonly property int currentPage: items.length > 0 ? Math.floor(safeIndex / pageSize) : 0
     readonly property int pageStart: currentPage * pageSize
     readonly property var pageItems: items.slice(pageStart, pageStart + pageSize)
-    readonly property var currentItem: (currentIndex >= 0 && currentIndex < items.length) ? items[currentIndex] : null
+    readonly property var currentItem: (items.length > 0 && safeIndex >= 0 && safeIndex < items.length) ? items[safeIndex] : null
+    readonly property string currentItemId: {
+        if (!currentItem) return ""
+        if (currentItem.id !== undefined && currentItem.id !== null) return String(currentItem.id)
+        if (currentItem.key !== undefined && currentItem.key !== null) return String(currentItem.key)
+        return ""
+    }
 
     readonly property bool hasMoreDown: currentPage < totalPages - 1
     readonly property bool hasMoreUp: currentPage > 0
 
     signal itemActivated(var item, int index)
+    signal userNavigated(int newIndex, string newItemId)
+
+    onItemsChanged: {
+        if (!items || items.length === 0) {
+            if (currentIndex !== 0) currentIndex = 0
+        } else if (currentIndex >= items.length) {
+            currentIndex = items.length - 1
+        } else if (currentIndex < 0) {
+            currentIndex = 0
+        }
+    }
 
     readonly property string fontBold: (typeof root !== "undefined" && root.comcastFontBold)
                                        ? root.comcastFontBold : "Liberation Sans"
@@ -36,71 +54,105 @@ Item {
     readonly property real rowGap: Math.round(height * 0.029)
 
     function clampIndex(idx) {
-        if (items.length === 0) return 0
+        if (!items || items.length === 0) return 0
         return Math.max(0, Math.min(items.length - 1, idx))
     }
 
+    function indexOfId(itemId) {
+        if (!itemId || !items) return -1
+        var wanted = String(itemId)
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i]
+            if (!it) continue
+            if (it.id !== undefined && it.id !== null && String(it.id) === wanted) return i
+            if (it.key !== undefined && it.key !== null && String(it.key) === wanted) return i
+        }
+        return -1
+    }
+
+    function selectById(itemId, fallbackIndex) {
+        if (!items || items.length === 0) {
+            currentIndex = 0
+            return
+        }
+        var found = indexOfId(itemId)
+        if (found >= 0) {
+            currentIndex = found
+            return
+        }
+        var fb = (fallbackIndex !== undefined && fallbackIndex !== null) ? fallbackIndex : 0
+        currentIndex = clampIndex(fb)
+    }
+
+    function _applyUserMove(target) {
+        var clamped = clampIndex(target)
+        if (clamped !== currentIndex) {
+            currentIndex = clamped
+            userNavigated(currentIndex, currentItemId)
+        }
+    }
+
     function moveLeft() {
-        if (items.length === 0) return
-        if (currentIndex % 2 === 1) {
-            currentIndex--
-        } else if (currentIndex + 1 < items.length) {
-            currentIndex++
+        if (!items || items.length === 0) return
+        if (safeIndex % 2 === 1) {
+            _applyUserMove(safeIndex - 1)
+        } else if (safeIndex + 1 < items.length) {
+            _applyUserMove(safeIndex + 1)
         }
     }
 
     function moveRight() {
-        if (items.length === 0) return
-        if (currentIndex % 2 === 0) {
-            if (currentIndex + 1 < items.length) currentIndex++
+        if (!items || items.length === 0) return
+        if (safeIndex % 2 === 0) {
+            if (safeIndex + 1 < items.length) _applyUserMove(safeIndex + 1)
         } else {
-            currentIndex--
+            _applyUserMove(safeIndex - 1)
         }
     }
 
     function moveDown() {
-        if (items.length === 0) return
-        var col = currentIndex % 2
-        var target = currentIndex + 2
+        if (!items || items.length === 0) return
+        var col = safeIndex % 2
+        var target = safeIndex + 2
         if (target < items.length) {
-            currentIndex = target
-        } else if (col === 1 && currentIndex + 1 < items.length) {
+            _applyUserMove(target)
+        } else if (col === 1 && safeIndex + 1 < items.length) {
             // Incomplete last row with only left column
-            currentIndex = currentIndex + 1
+            _applyUserMove(safeIndex + 1)
         } else {
             // Wrap to top of same column (or 0 if only 1 item)
-            currentIndex = col < items.length ? col : 0
+            _applyUserMove(col < items.length ? col : 0)
         }
     }
 
     function moveUp() {
-        if (items.length === 0) return
-        var col = currentIndex % 2
-        var target = currentIndex - 2
+        if (!items || items.length === 0) return
+        var col = safeIndex % 2
+        var target = safeIndex - 2
         if (target >= 0) {
-            currentIndex = target
+            _applyUserMove(target)
         } else {
             // Wrap to bottom of same column (or last item if right col missing)
             var lastRowStart = Math.floor((items.length - 1) / 2) * 2
             var candidate = lastRowStart + col
-            currentIndex = candidate < items.length ? candidate : items.length - 1
+            _applyUserMove(candidate < items.length ? candidate : items.length - 1)
         }
     }
 
     function pageDown() {
         if (totalPages <= 1) return
         var nextPage = (currentPage + 1) % totalPages
-        currentIndex = clampIndex(nextPage * pageSize)
+        _applyUserMove(nextPage * pageSize)
     }
 
     function pageUp() {
         if (totalPages <= 1) return
         var prevPage = (currentPage - 1 + totalPages) % totalPages
-        currentIndex = clampIndex(prevPage * pageSize)
+        _applyUserMove(prevPage * pageSize)
     }
 
     function activateCurrent() {
-        if (currentItem) itemActivated(currentItem, currentIndex)
+        if (currentItem) itemActivated(currentItem, safeIndex)
     }
 
     function handleKey(event) {
@@ -145,7 +197,7 @@ Item {
 
                 text: modelData.label || modelData.title || ""
                 secondaryText: modelData.value !== undefined ? String(modelData.value) : ""
-                selected: gridRoot.active && (gridRoot.currentIndex === absIndex)
+                selected: gridRoot.active && (gridRoot.safeIndex === absIndex)
                 dimmed: modelData.dimmed === true
                 fontPixelSize: Math.max(10, Math.round(gridRoot.pillH * 0.49))
             }

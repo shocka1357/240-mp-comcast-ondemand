@@ -348,6 +348,7 @@ private:
     bool    m_refreshInFlight  = false;
     bool    m_deviceVerified   = false; // set after first successful plex.tv check per session
     bool    m_serverAuthRetried = false; // guards the one-shot token re-fetch on a PMS 401
+    quint64 m_librariesReqSeq  = 0;     // drops stale in-flight load_libraries() chains
 
     // Live TV session state. m_liveDvrId is cached from the last load_live_channels.
     // The rest are set by tune_channel and drive the timeline keep-alive that stops
