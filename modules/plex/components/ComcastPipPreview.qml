@@ -1,7 +1,8 @@
 import QtQuick
 
 // Top-right Picture-in-Picture preview window matching the classic Comcast i-Guide.
-// Always shows a crisp fallback promo graphic when artwork is empty or fails to load.
+// Displays live Plex/YouTube artwork with double-buffered transitions over a clean
+// dark Comcast navy surface when no artwork has loaded yet.
 Item {
     id: pipRoot
 
@@ -13,12 +14,12 @@ Item {
     property string fontBold: (typeof root !== "undefined" && root.comcastFontBold)
                               ? root.comcastFontBold : "Liberation Sans"
 
-    readonly property url fallbackSource: Qt.resolvedUrl("../assets/images/ondemand-promo.svg")
+    readonly property color fallbackColor: "#08142b"
     readonly property real bezelW: Math.max(2, Math.round(height * 0.016))
 
-    // Double-buffered artwork state so switching options never drops opacity to
-    // reveal the fallback promo graphic while the next artwork is loading.
-    property int _activeSlot: -1        // -1 = fallback only, 0 = liveImgA on top, 1 = liveImgB on top
+    // Double-buffered artwork state so switching options keeps the current artwork
+    // opaque while the next artwork loads, never flashing an empty frame.
+    property int _activeSlot: -1        // -1 = dark navy surface only, 0 = liveImgA on top, 1 = liveImgB on top
     property string _displayedUrl: ""
     property string _pendingUrl: ""
     property bool _hasDisplayedArtwork: false
@@ -49,34 +50,17 @@ Item {
         _displayedUrl = url
         _pendingUrl = ""
 
-        if (prevSlot >= 0 && prevSlot !== slot) {
-            nextImg.opacity = 0.0
-            nextAnim.restart()
-        } else {
-            // Cold load from fallback: fade smoothly over fallback, then hide fallback once opaque
-            nextImg.opacity = 0.0
-            nextAnim.restart()
-        }
+        nextImg.opacity = 0.0
+        nextAnim.restart()
     }
 
     function _requestUrl(url) {
         if (!liveImgA || !liveImgB) return
         var nextUrl = url ? String(url) : ""
         if (nextUrl === "") {
-            fadeInA.stop()
-            fadeInB.stop()
-            _activeSlot = -1
-            _displayedUrl = ""
+            // Keep showing the currently loaded artwork (or the clean dark navy surface
+            // if nothing has loaded yet) when a focused option has no specific artwork URL.
             _pendingUrl = ""
-            _hasDisplayedArtwork = false
-            liveImgA.requestedUrl = ""
-            liveImgA.source = ""
-            liveImgA.opacity = 0.0
-            liveImgA.z = 1
-            liveImgB.requestedUrl = ""
-            liveImgB.source = ""
-            liveImgB.opacity = 0.0
-            liveImgB.z = 1
             return
         }
 
@@ -90,7 +74,7 @@ Item {
         }
 
         // Ensure the currently displayed front layer is 100% opaque before touching
-        // the back buffer, so neither fallback nor bezel ever peeks through on rapid moves.
+        // the back buffer, so the background never peeks through on rapid moves.
         if (_activeSlot >= 0) {
             var frontImg = _slotImage(_activeSlot)
             var frontAnim = _slotAnim(_activeSlot)
@@ -141,17 +125,12 @@ Item {
         anchors.rightMargin: pipRoot.showRightBezel ? pipRoot.bezelW : 0
         clip: true
 
-        // Retro On Demand fallback promo — only visible when no live artwork is
-        // displayed (no URL or initial cold load before the first image is ready).
-        Image {
-            id: fallbackImg
+        // Clean solid dark Comcast navy surface when no live artwork has loaded yet
+        Rectangle {
+            id: fallbackSurface
             z: 0
             anchors.fill: parent
-            visible: !pipRoot._hasDisplayedArtwork || pipRoot._activeSlot < 0
-            source: pipRoot.fallbackSource
-            fillMode: Image.PreserveAspectCrop
-            smooth: true
-            asynchronous: false
+            color: pipRoot.fallbackColor
         }
 
         // Double-buffered live artwork slots (A & B)
@@ -172,15 +151,19 @@ Item {
                     pipRoot._pendingUrl = ""
                 }
             }
-            NumberAnimation on opacity {
+            NumberAnimation {
                 id: fadeInA
+                target: liveImgA
+                property: "opacity"
                 running: false
                 from: 0.0
                 to: 1.0
                 duration: 150
                 onFinished: {
-                    if (pipRoot._activeSlot === 0)
+                    if (pipRoot._activeSlot === 0 && liveImgA.opacity >= 0.999) {
                         pipRoot._hasDisplayedArtwork = true
+                        liveImgB.opacity = 0.0
+                    }
                 }
             }
         }
@@ -202,15 +185,19 @@ Item {
                     pipRoot._pendingUrl = ""
                 }
             }
-            NumberAnimation on opacity {
+            NumberAnimation {
                 id: fadeInB
+                target: liveImgB
+                property: "opacity"
                 running: false
                 from: 0.0
                 to: 1.0
                 duration: 150
                 onFinished: {
-                    if (pipRoot._activeSlot === 1)
+                    if (pipRoot._activeSlot === 1 && liveImgB.opacity >= 0.999) {
                         pipRoot._hasDisplayedArtwork = true
+                        liveImgA.opacity = 0.0
+                    }
                 }
             }
         }
