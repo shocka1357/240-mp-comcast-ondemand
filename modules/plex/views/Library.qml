@@ -17,6 +17,8 @@ FocusScope {
 
     property var menuItems: []
     property int barkerIndex: 0
+    property bool _selectionInitialized: false
+    property bool _userMoved: false
 
     readonly property var featuredPool: (typeof moduleRoot !== "undefined" && moduleRoot && moduleRoot.featuredItems)
                                         ? moduleRoot.featuredItems : []
@@ -24,43 +26,60 @@ FocusScope {
                                          ? featuredPool[barkerIndex % featuredPool.length] : null
     readonly property var focusedPill: pillGrid.currentItem
 
+    function _pillsEqual(a, b) {
+        if (!a || !b || a.length !== b.length) return false
+        for (var i = 0; i < a.length; i++) {
+            if (!a[i] || !b[i]) return false
+            if (a[i].id !== b[i].id || a[i].label !== b[i].label || a[i].action !== b[i].action)
+                return false
+        }
+        return true
+    }
+
     function buildPills(caps) {
         var isTv = sectionType === "show"
         var items = []
         if (caps && caps.recommended) {
             items.push({
+                id: "featured",
                 label: "Recommended",
                 action: "hubs",
                 description: "Featured picks, recently added, and curated shelves for " + libraryName + "."
             })
         } else {
             items.push({
+                id: "featured",
                 label: "Recently Added",
                 action: "recently_added",
                 description: "Newest additions across your Plex server."
             })
         }
         items.push({
+            id: "library_all",
             label: "All Titles A\u2013Z",
             action: "library_all",
             description: "Browse every title in " + libraryName + " alphabetically with A\u2013Z quick jump."
         })
         items.push({
+            id: "genre_browse",
             label: "By Genre",
             action: "genre_browse",
             description: "Filter " + libraryName + " by genre such as Action, Comedy, Drama, or Sci-Fi."
         })
         items.push({
+            id: "collections",
             label: "Collections",
             action: "collections",
             description: "Explore curated collections and box sets inside " + libraryName + "."
         })
         items.push({
+            id: "playlists",
             label: "Playlists",
             action: "playlists",
             description: "Watch or shuffle playlists associated with " + libraryName + "."
         })
         items.push({
+            id: "studios",
             label: "Networks & Studios",
             action: "studios",
             description: isTv
@@ -68,31 +87,47 @@ FocusScope {
                          : "Browse feature films grouped by studio."
         })
         items.push({
+            id: "unwatched",
             label: "Unwatched",
             action: "unwatched",
             description: "Titles in " + libraryName + " you haven't watched yet."
         })
         items.push({
+            id: "folders",
             label: "By Folder",
             action: "folders",
             description: "Walk the on-disk folder structure for " + libraryName + "."
         })
         items.push({
+            id: "categories",
             label: "More Categories",
             action: "categories",
             description: "Browse additional Plex filters like Year, Decade, Content Rating, and HDR."
         })
 
+        if (_selectionInitialized && _pillsEqual(menuItems, items)) {
+            return
+        }
+
+        var prevId = pillGrid.currentItemId
+        var prevIdx = pillGrid.safeIndex
         menuItems = items
-        if (items.length > 0) {
-            var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-            pillGrid.currentIndex = Math.max(0, Math.min(restore, items.length - 1))
+
+        if (items.length === 0) return
+
+        if (!_selectionInitialized) {
+            _selectionInitialized = true
+            var initialId = navListState.itemId || ""
+            var initialIdx = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
+            pillGrid.selectById(initialId, initialIdx)
+        } else {
+            pillGrid.selectById(prevId, prevIdx)
         }
     }
 
     function activatePill(item, idx) {
         if (!item) return
-        var st = { currentIndex: idx }
+        var st = { currentIndex: idx, itemId: item.id || "" }
         if (item.action === "genre_browse") {
             libraryRoot.navigateTo("Items.qml", {
                 listType: "category_items",
@@ -159,6 +194,7 @@ FocusScope {
             id: pillGrid
             anchors.fill: parent
             items: libraryRoot.menuItems
+            onUserNavigated: libraryRoot._userMoved = true
             onItemActivated: function(item, idx) { libraryRoot.activatePill(item, idx) }
         }
     }

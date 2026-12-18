@@ -1,4 +1,5 @@
 import QtQuick
+import "../components"
 
 FocusScope {
     id: moduleRoot
@@ -26,6 +27,16 @@ FocusScope {
     // Shared featured artwork pool for PiP barker across menu screens
     property var featuredItems: []
     property bool _featuredRequested: false
+
+    // Cached Plex library list for the active (server, user) scope so returning to
+    // Libraries.qml renders the exact same hub layout immediately on frame 0.
+    property var cachedLibraries: []
+    property string cachedLibrariesScope: ""
+
+    function clearCachedLibraries() {
+        cachedLibraries = []
+        cachedLibrariesScope = ""
+    }
 
     function refreshSettings() {
         if (!appCore) return
@@ -119,6 +130,12 @@ FocusScope {
         moduleRoot.navigateTo(viewPath, params || {}, returnState || {})
     }
 
+    // Solid Comcast navy backdrop so internal view swaps never flash an empty frame.
+    Rectangle {
+        anchors.fill: parent
+        color: ComcastTheme.bodyTop
+    }
+
     Loader {
         id: internalLoader
         anchors.fill: parent
@@ -138,7 +155,9 @@ FocusScope {
                     returnState = {
                         returnToHub: true,
                         hubIndex: (internalLoader.item && internalLoader.item.currentPillIndex !== undefined)
-                                  ? internalLoader.item.currentPillIndex : 0
+                                  ? internalLoader.item.currentPillIndex : 0,
+                        hubItemId: (internalLoader.item && internalLoader.item.currentPillId !== undefined)
+                                   ? internalLoader.item.currentPillId : ""
                     }
                 }
                 moduleRoot.openShellView(path, params, returnState)
@@ -159,13 +178,20 @@ FocusScope {
         function onFeaturedLoaded(items) {
             moduleRoot.featuredItems = items || []
         }
+        function onAuthSuccess() {
+            moduleRoot.clearCachedLibraries()
+            moduleRoot.featuredItems = []
+            moduleRoot._featuredRequested = false
+        }
         function onLogoutComplete() {
+            moduleRoot.clearCachedLibraries()
             moduleRoot.featuredItems = []
             moduleRoot._featuredRequested = false
             moduleRoot.navStack = []
             moduleRoot.navigateToView("PinAuth.qml", {})
         }
         function onAuthRevoked() {
+            moduleRoot.clearCachedLibraries()
             moduleRoot.featuredItems = []
             moduleRoot._featuredRequested = false
             moduleRoot.navStack = []
@@ -197,7 +223,10 @@ FocusScope {
         } else if (state === "authed") {
             if (navListState && navListState.returnToHub) {
                 navigateToView("Libraries.qml", {
-                    navListState: { currentIndex: navListState.hubIndex || 0 }
+                    navListState: {
+                        currentIndex: navListState.hubIndex || 0,
+                        itemId: navListState.hubItemId || ""
+                    }
                 })
             } else {
                 var autoSignIn = appCore.get_setting(moduleId, "auto_sign_in")

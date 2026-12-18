@@ -24,38 +24,118 @@ FocusScope {
     property var menuPills: []
     property int barkerIndex: 0
     property bool autostartSession: false
+    property bool _selectionInitialized: false
+    property bool _userMoved: false
 
     readonly property var featuredPool: (typeof moduleRoot !== "undefined" && moduleRoot && moduleRoot.featuredItems)
                                         ? moduleRoot.featuredItems : []
     readonly property var currentBarker: featuredPool.length > 0
                                          ? featuredPool[barkerIndex % featuredPool.length] : null
     readonly property var focusedPill: pillGrid.currentItem
-    readonly property int currentPillIndex: pillGrid.currentIndex
+    readonly property int currentPillIndex: pillGrid.safeIndex
+    readonly property string currentPillId: pillGrid.currentItemId
+
+    function _scopeKey() {
+        return (serverName || "") + "|" + (userName || "")
+    }
+
+    function _isSpecialtyLibraryTitle(title) {
+        var t = (title || "").toLowerCase()
+        return t.indexOf("kid") >= 0
+            || t.indexOf("family") >= 0
+            || t.indexOf("cartoon") >= 0
+            || t.indexOf("anime") >= 0
+            || t.indexOf("4k") >= 0
+            || t.indexOf("uhd") >= 0
+            || t.indexOf("home") >= 0
+            || t.indexOf("short") >= 0
+            || t.indexOf("stand") >= 0
+            || t.indexOf("music") >= 0
+            || t.indexOf("documentar") >= 0
+    }
+
+    function _pickPrimaryLibrary(candidates, preferredNames) {
+        if (!candidates || candidates.length === 0) return null
+        for (var i = 0; i < candidates.length; i++) {
+            var t = (candidates[i].title || "").trim().toLowerCase()
+            for (var p = 0; p < preferredNames.length; p++) {
+                if (t === preferredNames[p]) return candidates[i]
+            }
+        }
+        for (var j = 0; j < candidates.length; j++) {
+            if (!_isSpecialtyLibraryTitle(candidates[j].title)) return candidates[j]
+        }
+        return candidates[0]
+    }
+
+    function _pillsEqual(a, b) {
+        if (!a || !b || a.length !== b.length) return false
+        for (var i = 0; i < a.length; i++) {
+            var pa = a[i], pb = b[i]
+            if (!pa || !pb) return false
+            if (pa.id !== pb.id || pa.label !== pb.label || pa.description !== pb.description)
+                return false
+            var la = pa.library ? (String(pa.library.sectionId || "") + "|" + String(pa.library.title || "")) : ""
+            var lb = pb.library ? (String(pb.library.sectionId || "") + "|" + String(pb.library.title || "")) : ""
+            if (la !== lb) return false
+        }
+        return true
+    }
 
     function buildHubPills(libs) {
-        var movieLib = null
-        var tvLib = null
         var hasLiveTv = false
-        var hasContinue = false
-        var extraLibs = []
+        var movieCandidates = []
+        var tvCandidates = []
+        var otherLibs = []
 
-        for (var i = 0; i < libs.length; i++) {
-            var lib = libs[i]
+        var src = libs || []
+        for (var i = 0; i < src.length; i++) {
+            var lib = src[i]
             if (!lib) continue
             if (lib.key === "continue_watching") {
-                hasContinue = true
+                continue
             } else if (lib.key === "live_tv") {
                 hasLiveTv = true
-            } else if (lib.sectionType === "movie" && !movieLib) {
-                movieLib = lib
-            } else if (lib.sectionType === "show" && !tvLib) {
-                tvLib = lib
+            } else if (lib.sectionType === "movie") {
+                movieCandidates.push(lib)
+            } else if (lib.sectionType === "show") {
+                tvCandidates.push(lib)
             } else {
-                extraLibs.push(lib)
+                otherLibs.push(lib)
             }
         }
 
-        // Page 1: 10 authentic Comcast On Demand slots mapped to live Plex destinations
+        function sortLibs(arr) {
+            arr.sort(function(a, b) {
+                var ta = (a.title || "").toLowerCase()
+                var tb = (b.title || "").toLowerCase()
+                if (ta !== tb) return ta < tb ? -1 : 1
+                var ka = String(a.sectionId || a.key || "")
+                var kb = String(b.sectionId || b.key || "")
+                return ka < kb ? -1 : (ka > kb ? 1 : 0)
+            })
+        }
+
+        sortLibs(movieCandidates)
+        sortLibs(tvCandidates)
+
+        var movieLib = _pickPrimaryLibrary(movieCandidates, ["movies", "films", "feature films"])
+        var tvLib = _pickPrimaryLibrary(tvCandidates, ["tv shows", "tv", "shows", "television", "series"])
+
+        var extraLibs = []
+        for (var m = 0; m < movieCandidates.length; m++) {
+            if (movieCandidates[m] !== movieLib) extraLibs.push(movieCandidates[m])
+        }
+        for (var t = 0; t < tvCandidates.length; t++) {
+            if (tvCandidates[t] !== tvLib) extraLibs.push(tvCandidates[t])
+        }
+        for (var o = 0; o < otherLibs.length; o++) {
+            extraLibs.push(otherLibs[o])
+        }
+        sortLibs(extraLibs)
+
+        // Page 1 (Slots 0-9): 100% fixed, deterministic Comcast On Demand slots.
+        // Async library / DVR / Continue Watching updates NEVER shift or rename these slots.
         var pills = []
         pills.push({
             id: "search",
@@ -65,19 +145,17 @@ FocusScope {
         pills.push({
             id: "continue_watching",
             label: "Continue Watching",
-            description: hasContinue
-                         ? "Resume movies and episodes currently in progress on your Plex profile."
-                         : "View and resume recently watched movies and episodes."
+            description: "Resume movies and episodes currently in progress or recently watched."
         })
         pills.push({
             id: "movies",
-            label: movieLib ? movieLib.title : "Movies",
+            label: "Movies",
             library: movieLib,
             description: "Browse feature films by genre, collection, studio, or full A\u2013Z catalog."
         })
         pills.push({
             id: "tv_shows",
-            label: tvLib ? tvLib.title : "TV Shows",
+            label: "TV Shows",
             library: tvLib,
             description: "Browse television series, seasons, episodes, and unwatched shows."
         })
@@ -101,45 +179,18 @@ FocusScope {
             label: "YouTube",
             description: "Watch YouTube subscriptions, channels, playlists, Watch Later, and history."
         })
-
-        var usedRecentlyAddedSlot9 = false
-        if (hasLiveTv) {
-            pills.push({
-                id: "live_tv",
-                label: "Live TV",
-                description: "Tune live channels from your Plex DVR in the classic TV Guide."
-            })
-        } else {
-            usedRecentlyAddedSlot9 = true
-            pills.push({
-                id: "recently_added",
-                label: "Recently Added",
-                description: "Discover the newest movies and TV episodes added to your Plex server."
-            })
-        }
-
+        pills.push({
+            id: "recently_added",
+            label: "Recently Added",
+            description: "Discover the newest movies and TV episodes added to your Plex server."
+        })
         pills.push({
             id: "saved_searches",
             label: "Saved Searches",
             description: "Quickly rerun your saved Plex search queries anytime."
         })
 
-        // Page 2 ("More ▼ Choices"): Additional Plex libraries + browse hubs + system options
-        if (!usedRecentlyAddedSlot9) {
-            pills.push({
-                id: "recently_added",
-                label: "Recently Added",
-                description: "Discover the newest movies and TV episodes added to your Plex server."
-            })
-        }
-        for (var e = 0; e < extraLibs.length; e++) {
-            pills.push({
-                id: "extra_lib",
-                label: extraLibs[e].title,
-                library: extraLibs[e],
-                description: "Browse titles, collections, and folders in " + extraLibs[e].title + "."
-            })
-        }
+        // Page 2 Core (Slots 10-15): Fixed order so optional/server-specific pills never shift them.
         pills.push({
             id: "genres",
             label: "Genres",
@@ -160,13 +211,6 @@ FocusScope {
             label: "Switch Profile",
             description: "Change the active Plex Home user profile (" + (userName || "Account") + ")."
         })
-        if (switchableServers.length > 1) {
-            pills.push({
-                id: "switch_server",
-                label: "Switch Server",
-                description: "Connect to another Plex Media Server (" + (serverName || "Server") + ")."
-            })
-        }
         pills.push({
             id: "settings",
             label: "Settings",
@@ -178,16 +222,65 @@ FocusScope {
             description: "Open the classic 240-MP module list, system settings, or exit the player."
         })
 
+        // Trailing optional / server-specific pills (Slot 16+): appended after fixed slots.
+        if (hasLiveTv) {
+            pills.push({
+                id: "live_tv",
+                label: "Live TV",
+                description: "Tune live channels from your Plex DVR in the classic TV Guide."
+            })
+        }
+        if (switchableServers.length > 1) {
+            pills.push({
+                id: "switch_server",
+                label: "Switch Server",
+                description: "Connect to another Plex Media Server (" + (serverName || "Server") + ")."
+            })
+        }
+        for (var e = 0; e < extraLibs.length; e++) {
+            var extraKey = String(extraLibs[e].sectionId || extraLibs[e].key || e)
+            pills.push({
+                id: "extra_lib:" + extraKey,
+                label: extraLibs[e].title,
+                library: extraLibs[e],
+                description: "Browse titles, collections, and folders in " + extraLibs[e].title + "."
+            })
+        }
+
+        // Skip redundant model reassignment if nothing changed (prevents Repeater churn & flicker).
+        if (_selectionInitialized && _pillsEqual(menuPills, pills)) {
+            return
+        }
+
+        var prevId = pillGrid.currentItemId
+        var prevIdx = pillGrid.safeIndex
+
         menuPills = pills
-        if (pills.length > 0) {
-            var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-            pillGrid.currentIndex = Math.max(0, Math.min(restore, pills.length - 1))
+
+        if (pills.length === 0) return
+
+        if (!_selectionInitialized) {
+            _selectionInitialized = true
+            var initialId = navListState.itemId || ""
+            var initialIdx = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
+            pillGrid.selectById(initialId, initialIdx)
+        } else if (!_userMoved && navListState.itemId) {
+            // If returning to a trailing dynamic pill that just arrived on async load, land on it.
+            var wantedIdx = pillGrid.indexOfId(navListState.itemId)
+            if (wantedIdx >= 0) {
+                pillGrid.currentIndex = wantedIdx
+            } else {
+                pillGrid.selectById(prevId, prevIdx)
+            }
+        } else {
+            // Preserve the user's live focus by stable item id — never reset to index 0 or stale state.
+            pillGrid.selectById(prevId, prevIdx)
         }
     }
 
     function activatePill(item, idx) {
         if (!item) return
-        var state = { currentIndex: idx }
+        var state = { currentIndex: idx, itemId: item.id || "" }
         if (item.id === "search") {
             hubRoot.navigateTo("Search.qml", {}, state)
         } else if (item.id === "continue_watching") {
@@ -197,7 +290,7 @@ FocusScope {
                 libraryName: "Continue Watching",
                 sectionIcon: "ondemand"
             }, state)
-        } else if (item.id === "movies" || item.id === "tv_shows" || item.id === "extra_lib") {
+        } else if (item.id === "movies" || item.id === "tv_shows" || String(item.id || "").indexOf("extra_lib:") === 0) {
             if (item.library && item.library.sectionId) {
                 hubRoot.navigateTo("Library.qml", {
                     libraryName: item.library.title,
@@ -291,6 +384,10 @@ FocusScope {
             hubRoot.errorMsg = ""
             hubRoot.rawLibraries = items || []
             hubRoot.librariesLoadedFlag = true
+            if (typeof moduleRoot !== "undefined" && moduleRoot) {
+                moduleRoot.cachedLibraries = hubRoot.rawLibraries
+                moduleRoot.cachedLibrariesScope = hubRoot._scopeKey()
+            }
             hubRoot.buildHubPills(hubRoot.rawLibraries)
         }
 
@@ -321,7 +418,17 @@ FocusScope {
         userName = plexBackend.get_active_user_name()
         switchableServers = plexBackend.get_switchable_servers()
         autostartSession = appCore ? appCore.isAutostartSession() : false
-        buildHubPills([])
+
+        var initialLibs = []
+        if (typeof moduleRoot !== "undefined" && moduleRoot
+                && moduleRoot.cachedLibrariesScope === _scopeKey()
+                && moduleRoot.cachedLibraries
+                && moduleRoot.cachedLibraries.length > 0) {
+            initialLibs = moduleRoot.cachedLibraries
+            rawLibraries = initialLibs
+            librariesLoadedFlag = true
+        }
+        buildHubPills(initialLibs)
         plexBackend.load_libraries()
         if (typeof moduleRoot !== "undefined" && moduleRoot)
             moduleRoot.refreshFeatured()
@@ -365,6 +472,7 @@ FocusScope {
             anchors.fill: parent
             items: hubRoot.menuPills
             active: !classicQuitModal.visible
+            onUserNavigated: hubRoot._userMoved = true
             onItemActivated: function(item, idx) { hubRoot.activatePill(item, idx) }
         }
     }
