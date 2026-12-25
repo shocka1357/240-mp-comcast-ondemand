@@ -199,3 +199,33 @@ else()
 endif()
 
 include(CPack)
+
+# ── Automated tests (optional; skipped when Qt6::Test is unavailable) ─────────
+option(BUILD_TESTING "Build automated tests" ON)
+if(BUILD_TESTING)
+    find_package(Qt6 QUIET COMPONENTS Test)
+    if(Qt6Test_FOUND)
+        enable_testing()
+        add_executable(test_youtube_search
+            tests/test_youtube_search.cpp
+            src/modules/youtube/YouTubeBackend.cpp
+            src/util/YtDlpLocator.cpp
+        )
+        target_include_directories(test_youtube_search PRIVATE src)
+        target_compile_definitions(test_youtube_search PRIVATE
+            MP240_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        target_link_libraries(test_youtube_search PRIVATE
+            Qt6::Core
+            Qt6::Gui
+            Qt6::Quick
+            Qt6::Qml
+            Qt6::Network
+            Qt6::Test
+        )
+        add_test(NAME youtube_search COMMAND test_youtube_search)
+        set_tests_properties(youtube_search PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+    endif()
+endif()

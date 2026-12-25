@@ -9,6 +9,9 @@
 #include <QVariantMap>
 #include <QNetworkAccessManager>
 
+class QProcess;
+class QTimer;
+
 // Backend for the YouTube module (V1 "feed" approach — no auth).
 //
 // The user lists channel IDs (one per line) in <dataRoot>/youtube_subscriptions.txt.
@@ -27,9 +30,14 @@
 //   youtube_watch_later.json — ordered saved-video list (newest first)
 class YouTubeBackend : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantList searchResults READ searchResults NOTIFY searchResultsChanged)
+    Q_PROPERTY(bool         searching     READ searching     NOTIFY searchingChanged)
+    Q_PROPERTY(QString      searchError   READ searchError   NOTIFY searchErrorChanged)
+    Q_PROPERTY(QString      searchQuery   READ searchQuery   NOTIFY searchQueryChanged)
 public:
     explicit YouTubeBackend(const QString &appRoot, const QString &dataRoot,
                             QObject *parent = nullptr);
+    ~YouTubeBackend() override;
 
     // Synchronous subscriptions-file check for the menu view:
     // { ok: bool, error: QString, fileExists: bool, channelCount: int }
@@ -45,6 +53,22 @@ public:
 
     Q_INVOKABLE void load_playlists(bool forceRefresh = false);
     Q_INVOKABLE void load_playlist_videos(const QString &playlistId, bool forceRefresh = false);
+
+    // YouTube Search via yt-dlp (`ytsearch<N>:<query>`).
+    // A new search cancels any in-flight subprocess and bumps a sequence guard
+    // so stale results can never overwrite newer ones.
+    Q_INVOKABLE void search(const QString &query, int maxResults = 20);
+    Q_INVOKABLE void clearSearch();
+
+    QVariantList searchResults() const { return m_searchResults; }
+    bool         searching()     const { return m_searching; }
+    QString      searchError()   const { return m_searchError; }
+    QString      searchQuery()   const { return m_searchQuery; }
+
+    // Pure parsing / formatting helpers (exposed for unit tests).
+    static QVariantList parseSearchJson(const QByteArray &jsonData, QString *error = nullptr);
+    static QString      formatDuration(double durationSec, bool isLive = false);
+    void                setSearchTimeoutMs(int ms) { m_searchTimeoutMs = ms; }
 
     // Maps the playback_resolution setting ("480p"/"720p"/"1080p", unknown → 480p)
     // to a yt-dlp format string. H.264 is preferred first for RPi hardware decode.
@@ -74,6 +98,12 @@ signals:
     void playlistsLoaded(const QVariant &playlists);
     void playlistVideosLoaded(const QString &playlistId, const QVariant &videos);
     void errorOccurred(const QString &message);
+
+    void searchResultsChanged();
+    void searchingChanged();
+    void searchErrorChanged();
+    void searchQueryChanged();
+    void searchResultsLoaded(const QVariant &videos);
 
 private:
     struct ChannelEntry {
@@ -119,6 +149,12 @@ private:
     void         finishPlaylistAggregate();
     QVariantList buildPlaylistList() const;
 
+    void         cancelActiveSearch();
+    void         setSearchResults(const QVariantList &results);
+    void         setSearching(bool searching);
+    void         setSearchError(const QString &error);
+    void         setSearchQuery(const QString &query);
+
     QString m_appRoot;
     QString m_dataRoot;
     QNetworkAccessManager m_nam;
@@ -144,10 +180,22 @@ private:
     bool    m_emitPlaylistsWhenDone = false;
     QString m_emitPlaylistVideosWhenDone;     // playlistId, or empty
 
+    // YouTube Search state (single active yt-dlp process + stale-request sequence guard)
+    QVariantList m_searchResults;
+    bool         m_searching       = false;
+    QString      m_searchError;
+    QString      m_searchQuery;
+    quint64      m_searchSeq       = 0;
+    QProcess    *m_searchProcess   = nullptr;
+    QTimer      *m_searchTimer     = nullptr;
+    int          m_searchTimeoutMs = kSearchTimeoutMs;
+
     static constexpr qint64 kCacheTtlMs      = 15 * 60 * 1000;
     static constexpr int    kMaxFeedItems    = 100;
     static constexpr int    kMaxHistoryItems = 100;
     static constexpr int    kMaxPlaylistItems = 500;             // caps infinite Mix/Radio lists
     static constexpr int    kMaxConcurrentPlaylistFetches = 2;   // yt-dlp is heavy on the Pi
     static constexpr int    kPlaylistFetchTimeoutMs = 60000;
+    static constexpr int    kMaxSearchResults       = 50;
+    static constexpr int    kSearchTimeoutMs        = 30000;
 };

@@ -1,8 +1,8 @@
 import QtQuick
 import "../../plex/components"
 
-// Comcast On Demand YouTube Hub — 2-column flat pill menu for Subscriptions,
-// Channels, Playlists, Watch Later, History, and YouTube Settings.
+// Comcast On Demand YouTube Hub — 2-column flat pill menu for Search,
+// Subscriptions, Channels, Playlists, Watch Later, History, and YouTube Settings.
 FocusScope {
     id: itemsRoot
 
@@ -48,12 +48,17 @@ FocusScope {
             else if (plStatus.fileExists)
                 errorMessage = plStatus.error
             else
-                errorMessage = "Add youtube_subscriptions.txt or youtube_playlists.txt to your 240-MP data directory to browse channels and playlists."
+                errorMessage = ""
         } else {
             errorMessage = ""
         }
 
         var pills = []
+        pills.push({
+            id: "search",
+            label: "Search YouTube",
+            description: "Search YouTube videos by keyword and watch them On Demand."
+        })
         if (subsStatus.ok) {
             pills.push({
                 id: "subscriptions",
@@ -101,14 +106,19 @@ FocusScope {
         menuPills = pills
         if (pills.length > 0) {
             var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0
-            pillGrid.currentIndex = Math.max(0, Math.min(restore, pills.length - 1))
+            if (navListState.itemId)
+                pillGrid.selectById(navListState.itemId, restore)
+            else
+                pillGrid.currentIndex = Math.max(0, Math.min(restore, pills.length - 1))
         }
     }
 
     function activatePill(item, idx) {
         if (!item) return
-        var state = { currentIndex: idx }
-        if (item.id === "subscriptions") {
+        var state = { currentIndex: idx, itemId: item.id || "" }
+        if (item.id === "search") {
+            navigateTo("Search.qml", {}, state)
+        } else if (item.id === "subscriptions") {
             navigateTo("Subscriptions.qml", { mode: "feed" }, state)
         } else if (item.id === "channels") {
             navigateTo("Channels.qml", {}, state)
@@ -142,17 +152,15 @@ FocusScope {
         badgeMode: "youtube"
         sectionTitle: "YouTube"
         sectionIcon: "youtube"
-        infoTitle: itemsRoot.errorMessage !== ""
-                   ? "YouTube Setup"
-                   : (itemsRoot.focusedPill ? itemsRoot.focusedPill.label : "YouTube On Demand")
-        infoSubtitle: itemsRoot.errorMessage === ""
+        infoTitle: itemsRoot.focusedPill ? itemsRoot.focusedPill.label : "YouTube On Demand"
+        infoSubtitle: (channelCount > 0 || playlistCount > 0)
                       ? ((channelCount > 0 ? (channelCount + (channelCount === 1 ? " Channel" : " Channels")) : "")
                          + (channelCount > 0 && playlistCount > 0 ? " \u2022 " : "")
                          + (playlistCount > 0 ? (playlistCount + (playlistCount === 1 ? " Playlist" : " Playlists")) : ""))
-                      : "Data Directory Configuration"
-        infoDescription: itemsRoot.errorMessage !== ""
-                         ? itemsRoot.errorMessage
-                         : (itemsRoot.focusedPill ? itemsRoot.focusedPill.description : "Watch YouTube On Demand.")
+                      : (itemsRoot.errorMessage !== "" ? "Search Ready \u2022 Check Data Directory Files" : "Search & Watch On Demand")
+        infoDescription: itemsRoot.focusedPill
+                         ? itemsRoot.focusedPill.description
+                         : (itemsRoot.errorMessage !== "" ? itemsRoot.errorMessage : "Watch YouTube On Demand.")
         pipImageUrl: itemsRoot.pipPreviewUrl
         pipCaptionTitle: itemsRoot.pipPreviewTitle
         pipCaptionSubtitle: itemsRoot.pipPreviewSub
