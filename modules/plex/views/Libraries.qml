@@ -177,7 +177,7 @@ FocusScope {
         pills.push({
             id: "youtube",
             label: "YouTube",
-            description: "Watch YouTube subscriptions, channels, playlists, Watch Later, and history."
+            description: "Search YouTube or watch subscriptions, channels, playlists, Watch Later, and history."
         })
         pills.push({
             id: "recently_added",

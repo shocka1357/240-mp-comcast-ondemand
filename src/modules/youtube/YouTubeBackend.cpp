@@ -10,11 +10,14 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSet>
+#include <QTimeZone>
 #include <QTimer>
 #include <QUrl>
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <memory>
 
 static const char *kSubscriptionsFileName = "youtube_subscriptions.txt";
 static const char *kPlaylistsFileName     = "youtube_playlists.txt";
@@ -32,6 +35,22 @@ static QString thumbUrlFor(const QString &videoId) {
 YouTubeBackend::YouTubeBackend(const QString &appRoot, const QString &dataRoot, QObject *parent)
     : QObject(parent), m_appRoot(appRoot), m_dataRoot(dataRoot)
 {
+    m_searchTimer = new QTimer(this);
+    m_searchTimer->setSingleShot(true);
+}
+
+YouTubeBackend::~YouTubeBackend() {
+    if (m_searchTimer)
+        m_searchTimer->stop();
+    m_searchProcess = nullptr;
+    const QList<QProcess *> procs = findChildren<QProcess *>();
+    for (QProcess *proc : procs) {
+        proc->disconnect(this);
+        if (proc->state() != QProcess::NotRunning) {
+            proc->kill();
+            proc->waitForFinished(1000);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -584,6 +603,382 @@ QVariantList YouTubeBackend::buildPlaylistList() const {
         playlists << p;
     }
     return playlists; // file order — the user's own curation is the sort
+}
+
+// ---------------------------------------------------------------------------
+// YouTube Search — yt-dlp `ytsearch<N>:<query>` with --flat-playlist
+// --dump-single-json --no-warnings. Single active subprocess with timeout,
+// cancellation safety, and sequence guards against stale completions.
+// ---------------------------------------------------------------------------
+
+QString YouTubeBackend::formatDuration(double durationSec, bool isLive) {
+    if (isLive)
+        return QStringLiteral("LIVE");
+    if (durationSec <= 0.0)
+        return {};
+    const qint64 total = qRound64(durationSec);
+    if (total <= 0)
+        return {};
+    const qint64 hours   = total / 3600;
+    const qint64 minutes = (total % 3600) / 60;
+    const qint64 seconds = total % 60;
+    if (hours > 0) {
+        return QStringLiteral("%1:%2:%3")
+            .arg(hours)
+            .arg(minutes, 2, 10, QLatin1Char('0'))
+            .arg(seconds, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1:%2")
+        .arg(minutes)
+        .arg(seconds, 2, 10, QLatin1Char('0'));
+}
+
+static QString pickSearchThumbnail(const QJsonObject &obj, const QString &videoId) {
+    const QJsonArray thumbs = obj.value(QLatin1String("thumbnails")).toArray();
+    QString bestUrl;
+    int bestScore = -1;
+    for (const QJsonValue &val : thumbs) {
+        const QJsonObject t = val.toObject();
+        const QString url = t.value(QLatin1String("url")).toString().trimmed();
+        if (url.isEmpty())
+            continue;
+        const int w = t.value(QLatin1String("width")).toInt(0);
+        // Prefer sharp thumbnails up to 720px wide (crisp in PiP & list, light on Pi)
+        const int score = (w > 0 && w <= 720) ? (1000 + w)
+                        : (w > 720 ? qMax(1, 1000 - (w - 720) / 10) : 100);
+        if (score >= bestScore) {
+            bestScore = score;
+            bestUrl = url;
+        }
+    }
+    if (!bestUrl.isEmpty())
+        return bestUrl;
+    const QString single = obj.value(QLatin1String("thumbnail")).toString().trimmed();
+    if (!single.isEmpty())
+        return single;
+    return thumbUrlFor(videoId);
+}
+
+static bool isNonVideoSearchEntry(const QJsonObject &obj, const QString &rawUrl) {
+    const QString type = obj.value(QLatin1String("_type")).toString();
+    if (type == QLatin1String("playlist") || type == QLatin1String("multi_video"))
+        return true;
+    const QString ieKey = obj.value(QLatin1String("ie_key")).toString();
+    if (ieKey == QLatin1String("YoutubeTab") || ieKey == QLatin1String("YoutubePlaylist"))
+        return true;
+    if (rawUrl.contains(QLatin1String("/channel/"))
+        || rawUrl.contains(QLatin1String("/@"))
+        || (rawUrl.contains(QLatin1String("/playlist?")) && !rawUrl.contains(QLatin1String("v="))))
+        return true;
+    return false;
+}
+
+QVariantList YouTubeBackend::parseSearchJson(const QByteArray &jsonData, QString *error) {
+    if (error)
+        error->clear();
+
+    const QByteArray trimmed = jsonData.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("No response received from yt-dlp.");
+        return {};
+    }
+
+    QJsonParseError parseErr;
+    QJsonDocument doc = QJsonDocument::fromJson(trimmed, &parseErr);
+    if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+        // Fallback: tolerate any stray non-JSON preamble/trailer lines around the JSON object.
+        const int firstBrace = trimmed.indexOf('{');
+        const int lastBrace  = trimmed.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            doc = QJsonDocument::fromJson(trimmed.mid(firstBrace, lastBrace - firstBrace + 1), &parseErr);
+        }
+    }
+    if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error)
+            *error = QStringLiteral("Could not parse YouTube search results.");
+        return {};
+    }
+
+    const QJsonObject root = doc.object();
+    QJsonArray entries;
+    if (root.contains(QLatin1String("entries"))) {
+        const QJsonValue ev = root.value(QLatin1String("entries"));
+        if (ev.isArray()) {
+            entries = ev.toArray();
+        } else if (!ev.isNull() && !ev.isUndefined()) {
+            if (error)
+                *error = QStringLiteral("Unexpected YouTube search response.");
+            return {};
+        }
+    } else if (!root.value(QLatin1String("id")).toString().trimmed().isEmpty()) {
+        entries.append(root);
+    } else {
+        if (error)
+            *error = QStringLiteral("Unexpected YouTube search response.");
+        return {};
+    }
+
+    QVariantList videos;
+    QSet<QString> seenIds;
+    for (const QJsonValue &val : entries) {
+        const QJsonObject obj = val.toObject();
+        if (obj.isEmpty())
+            continue;
+
+        const QString rawUrl = obj.value(QLatin1String("url")).toString().trimmed();
+        if (isNonVideoSearchEntry(obj, rawUrl))
+            continue;
+
+        const QString videoId = obj.value(QLatin1String("id")).toString().trimmed();
+        if (videoId.isEmpty() || seenIds.contains(videoId))
+            continue;
+
+        const QString videoTitle = obj.value(QLatin1String("title")).toString().trimmed();
+        if (videoTitle.isEmpty()
+            || videoTitle == QLatin1String("[Private video]")
+            || videoTitle == QLatin1String("[Deleted video]"))
+            continue;
+
+        seenIds.insert(videoId);
+
+        QString channel = obj.value(QLatin1String("channel")).toString().trimmed();
+        if (channel.isEmpty())
+            channel = obj.value(QLatin1String("uploader")).toString().trimmed();
+        if (channel.isEmpty())
+            channel = obj.value(QLatin1String("uploader_id")).toString().trimmed();
+
+        const QString liveStatus = obj.value(QLatin1String("live_status")).toString();
+        const bool isLive = (liveStatus == QLatin1String("is_live")
+                             || liveStatus == QLatin1String("is_upcoming")
+                             || obj.value(QLatin1String("is_live")).toBool(false));
+
+        int durationSec = 0;
+        const QJsonValue durVal = obj.value(QLatin1String("duration"));
+        if (durVal.isDouble()) {
+            const double d = durVal.toDouble();
+            if (d > 0.0)
+                durationSec = static_cast<int>(qRound64(d));
+        }
+        QString durationText = formatDuration(durationSec, isLive);
+        if (durationText.isEmpty()) {
+            const QString ds = obj.value(QLatin1String("duration_string")).toString().trimmed();
+            if (!ds.isEmpty())
+                durationText = ds;
+        }
+
+        qint64 publishedMs = 0;
+        QString publishedAt;
+        const QJsonValue relTs = obj.value(QLatin1String("release_timestamp"));
+        const QJsonValue tsVal = relTs.isDouble() ? relTs : obj.value(QLatin1String("timestamp"));
+        if (tsVal.isDouble() && tsVal.toDouble() > 0.0) {
+            publishedMs = static_cast<qint64>(tsVal.toDouble()) * 1000;
+            publishedAt = QDateTime::fromMSecsSinceEpoch(publishedMs, QTimeZone::utc()).toString(Qt::ISODate);
+        }
+
+        const QString thumb = pickSearchThumbnail(obj, videoId);
+        const QString url   = watchUrlFor(videoId);
+
+        QVariantMap v;
+        v[QStringLiteral("id")]           = videoId;
+        v[QStringLiteral("videoId")]      = videoId;
+        v[QStringLiteral("title")]        = videoTitle;
+        v[QStringLiteral("channel")]      = channel;
+        v[QStringLiteral("channelName")]  = channel;
+        v[QStringLiteral("channelId")]    = obj.value(QLatin1String("channel_id")).toString();
+        v[QStringLiteral("duration")]     = durationSec;
+        v[QStringLiteral("durationText")] = durationText;
+        v[QStringLiteral("isLive")]       = isLive;
+        v[QStringLiteral("thumbnail")]    = thumb;
+        v[QStringLiteral("thumbUrl")]     = thumb;
+        v[QStringLiteral("url")]          = url;
+        v[QStringLiteral("description")]  = obj.value(QLatin1String("description")).toString().simplified();
+        v[QStringLiteral("isShort")]      = rawUrl.contains(QLatin1String("/shorts/"));
+        v[QStringLiteral("publishedAt")]  = publishedAt;
+        v[QStringLiteral("publishedMs")]  = publishedMs;
+        videos.append(v);
+    }
+
+    return videos;
+}
+
+void YouTubeBackend::setSearchResults(const QVariantList &results) {
+    if (m_searchResults == results)
+        return;
+    m_searchResults = results;
+    emit searchResultsChanged();
+}
+
+void YouTubeBackend::setSearching(bool searching) {
+    if (m_searching == searching)
+        return;
+    m_searching = searching;
+    emit searchingChanged();
+}
+
+void YouTubeBackend::setSearchError(const QString &error) {
+    if (m_searchError == error)
+        return;
+    m_searchError = error;
+    emit searchErrorChanged();
+}
+
+void YouTubeBackend::setSearchQuery(const QString &query) {
+    if (m_searchQuery == query)
+        return;
+    m_searchQuery = query;
+    emit searchQueryChanged();
+}
+
+void YouTubeBackend::cancelActiveSearch() {
+    if (m_searchTimer) {
+        m_searchTimer->stop();
+        m_searchTimer->disconnect(this);
+    }
+    if (!m_searchProcess)
+        return;
+
+    QProcess *proc = m_searchProcess;
+    m_searchProcess = nullptr;
+    proc->disconnect(this);
+    if (proc->state() == QProcess::NotRunning) {
+        proc->deleteLater();
+    } else {
+        connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
+        connect(proc, &QProcess::errorOccurred, proc, [proc](QProcess::ProcessError err) {
+            if (err == QProcess::FailedToStart)
+                proc->deleteLater();
+        });
+        proc->kill();
+    }
+}
+
+void YouTubeBackend::clearSearch() {
+    ++m_searchSeq;
+    cancelActiveSearch();
+    setSearching(false);
+    setSearchQuery(QString());
+    setSearchError(QString());
+    setSearchResults(QVariantList());
+}
+
+void YouTubeBackend::search(const QString &query, int maxResults) {
+    const QString trimmed = query.trimmed();
+    const quint64 seq = ++m_searchSeq;
+    cancelActiveSearch();
+
+    if (trimmed.isEmpty()) {
+        setSearching(false);
+        setSearchQuery(QString());
+        setSearchError(QString());
+        setSearchResults(QVariantList());
+        return;
+    }
+
+    const int limit = std::clamp(maxResults, 1, kMaxSearchResults);
+    setSearchQuery(trimmed);
+    setSearchError(QString());
+    setSearchResults(QVariantList());
+
+    const QString bin = ytdlp::locate(m_dataRoot);
+    if (bin.isEmpty()) {
+        setSearching(false);
+        setSearchError(QStringLiteral("yt-dlp is not installed. Install yt-dlp to search YouTube."));
+        return;
+    }
+
+    setSearching(true);
+
+    auto *proc = new QProcess(this);
+    m_searchProcess = proc;
+
+    const QString searchTarget = QStringLiteral("ytsearch%1:%2").arg(limit).arg(trimmed);
+    const QStringList args{
+        QStringLiteral("--flat-playlist"),
+        QStringLiteral("--dump-single-json"),
+        QStringLiteral("--no-warnings"),
+        QStringLiteral("--"),
+        searchTarget,
+    };
+
+    auto handled = std::make_shared<bool>(false);
+
+    auto complete = [this, proc, seq, handled](bool failedToStart) {
+        if (*handled)
+            return;
+        *handled = true;
+
+        if (m_searchProcess == proc)
+            m_searchProcess = nullptr;
+
+        if (seq != m_searchSeq) {
+            proc->deleteLater();
+            return;
+        }
+
+        if (m_searchTimer) {
+            m_searchTimer->stop();
+            m_searchTimer->disconnect(this);
+        }
+
+        const QByteArray stdoutData = proc->readAllStandardOutput();
+        const QProcess::ExitStatus exitStatus = proc->exitStatus();
+        const int exitCode = proc->exitCode();
+        proc->deleteLater();
+
+        if (failedToStart) {
+            setSearching(false);
+            setSearchError(QStringLiteral("Could not launch yt-dlp. Make sure yt-dlp is installed and executable."));
+            return;
+        }
+
+        if (exitStatus != QProcess::NormalExit) {
+            setSearching(false);
+            setSearchError(QStringLiteral("YouTube search was interrupted. Please try again."));
+            return;
+        }
+
+        QString parseError;
+        const QVariantList videos = parseSearchJson(stdoutData, &parseError);
+
+        if (exitCode != 0 && videos.isEmpty()) {
+            setSearching(false);
+            setSearchError(QStringLiteral("Could not search YouTube. Check your network connection and make sure yt-dlp is up to date."));
+            return;
+        }
+
+        if (exitCode == 0 && !parseError.isEmpty()) {
+            setSearching(false);
+            setSearchError(parseError);
+            return;
+        }
+
+        setSearchError(QString());
+        setSearchResults(videos);
+        setSearching(false);
+        emit searchResultsLoaded(m_searchResults);
+    };
+
+    connect(proc, &QProcess::finished, this, [complete](int, QProcess::ExitStatus) {
+        complete(false);
+    });
+    connect(proc, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError processError) {
+        if (processError == QProcess::FailedToStart)
+            complete(true);
+    });
+
+    connect(m_searchTimer, &QTimer::timeout, this, [this, proc, seq, handled]() {
+        if (*handled || seq != m_searchSeq || proc != m_searchProcess)
+            return;
+        *handled = true;
+        ++m_searchSeq;
+        cancelActiveSearch();
+        setSearching(false);
+        setSearchError(QStringLiteral("YouTube search timed out. Please check your connection and try again."));
+    });
+    m_searchTimer->start(m_searchTimeoutMs);
+
+    proc->start(bin, args);
 }
 
 // ---------------------------------------------------------------------------

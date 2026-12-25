@@ -285,7 +285,7 @@ FocusScope {
             radius: Math.max(8, Math.round(root.sh * 0.02))
             color: ComcastTheme.bodyTop
             border.width: 2
-            border.color: ComcastTheme.pillRimTop
+            border.color: ComcastTheme.pillRimLight
 
             Column {
                 anchors.centerIn: parent
@@ -336,7 +336,7 @@ FocusScope {
             radius: Math.max(8, Math.round(root.sh * 0.02))
             color: "#15305E"
             border.width: 2
-            border.color: ComcastTheme.pillRimTop
+            border.color: ComcastTheme.pillRimLight
 
             Column {
                 anchors.centerIn: parent
