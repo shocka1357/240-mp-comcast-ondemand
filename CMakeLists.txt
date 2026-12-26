@@ -227,5 +227,23 @@ if(BUILD_TESTING)
         set_tests_properties(youtube_search PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         )
+
+        add_executable(test_plex_hub
+            tests/test_plex_hub.cpp
+        )
+        target_compile_definitions(test_plex_hub PRIVATE
+            MP240_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        target_link_libraries(test_plex_hub PRIVATE
+            Qt6::Core
+            Qt6::Gui
+            Qt6::Quick
+            Qt6::Qml
+            Qt6::Test
+        )
+        add_test(NAME plex_hub COMMAND test_plex_hub)
+        set_tests_properties(plex_hub PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
     endif()
 endif()

@@ -83,7 +83,6 @@ FocusScope {
     }
 
     function buildHubPills(libs) {
-        var hasLiveTv = false
         var movieCandidates = []
         var tvCandidates = []
         var otherLibs = []
@@ -92,10 +91,8 @@ FocusScope {
         for (var i = 0; i < src.length; i++) {
             var lib = src[i]
             if (!lib) continue
-            if (lib.key === "continue_watching") {
+            if (lib.key === "continue_watching" || lib.key === "live_tv") {
                 continue
-            } else if (lib.key === "live_tv") {
-                hasLiveTv = true
             } else if (lib.sectionType === "movie") {
                 movieCandidates.push(lib)
             } else if (lib.sectionType === "show") {
@@ -137,6 +134,11 @@ FocusScope {
         // Page 1 (Slots 0-9): 100% fixed, deterministic Comcast On Demand slots.
         // Async library / DVR / Continue Watching updates NEVER shift or rename these slots.
         var pills = []
+        pills.push({
+            id: "live_tv",
+            label: "Live TV",
+            description: "Tune live channels from your Plex DVR in the classic TV Guide."
+        })
         pills.push({
             id: "search",
             label: "Search TV & On Demand",
@@ -184,13 +186,13 @@ FocusScope {
             label: "Recently Added",
             description: "Discover the newest movies and TV episodes added to your Plex server."
         })
+
+        // Page 2 Core (Slots 10-16): Fixed order so optional/server-specific pills never shift them.
         pills.push({
             id: "saved_searches",
             label: "Saved Searches",
             description: "Quickly rerun your saved Plex search queries anytime."
         })
-
-        // Page 2 Core (Slots 10-15): Fixed order so optional/server-specific pills never shift them.
         pills.push({
             id: "genres",
             label: "Genres",
@@ -222,14 +224,7 @@ FocusScope {
             description: "Open the classic 240-MP module list, system settings, or exit the player."
         })
 
-        // Trailing optional / server-specific pills (Slot 16+): appended after fixed slots.
-        if (hasLiveTv) {
-            pills.push({
-                id: "live_tv",
-                label: "Live TV",
-                description: "Tune live channels from your Plex DVR in the classic TV Guide."
-            })
-        }
+        // Trailing optional / server-specific pills (Slot 17+): appended after fixed slots.
         if (switchableServers.length > 1) {
             pills.push({
                 id: "switch_server",
